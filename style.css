@@ -1,0 +1,50 @@
+:root {
+  --text: #1f2a2e;
+  --leise: #5b6b70;
+  --linie: #d9e2e4;
+  --flaeche: #ffffff;
+  --grund: #f3f6f6;
+  --akzent: #2f6f73;
+  --akzent-hell: #e3f0ef;
+  --warnung: #8a4b0f;
+  --warnung-hell: #fbf0e2;
+  font-size: 17px;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; background: var(--grund); color: var(--text);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  line-height: 1.55; -webkit-text-size-adjust: 100%; }
+main { max-width: 560px; margin: 0 auto; padding: 16px 14px 40px; }
+.karte { background: var(--flaeche); border: 1px solid var(--linie); border-radius: 18px; padding: 22px 20px; }
+h1 { font-size: 1.35rem; font-weight: 600; margin: 0 0 12px; line-height: 1.3; }
+h2 { font-size: 1.1rem; font-weight: 600; margin: 0 0 10px; }
+p { margin: 0 0 12px; }
+.leise { color: var(--leise); font-size: 0.92rem; }
+.kasten { background: var(--grund); border-radius: 12px; padding: 12px 14px; margin: 0 0 14px; font-size: 0.95rem; }
+.hinweis { background: var(--warnung-hell); color: var(--warnung); border-radius: 12px; padding: 12px 14px; margin: 0 0 14px; font-size: 0.92rem; }
+button, .knopf { display: block; width: 100%; font: inherit; font-size: 1rem; padding: 13px 16px; border-radius: 12px;
+  border: 1px solid var(--linie); background: var(--flaeche); color: var(--text); cursor: pointer; text-align: center; text-decoration: none; }
+button:focus-visible, textarea:focus-visible { outline: 3px solid var(--akzent); outline-offset: 2px; }
+button.primaer { background: var(--akzent); border-color: var(--akzent); color: #fff; font-weight: 600; }
+button.option { text-align: left; margin: 0 0 9px; padding: 14px 16px; }
+button.option.gewaehlt { background: var(--akzent-hell); border-color: var(--akzent); color: var(--akzent); font-weight: 600; }
+button + button, .knopf + button, button + .knopf { margin-top: 9px; }
+.kopf { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 0.85rem; color: var(--leise); margin-bottom: 8px; }
+.kopf button { width: auto; padding: 6px 12px; font-size: 0.9rem; white-space: nowrap; }
+.kopf span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.balken { height: 5px; background: var(--grund); border-radius: 3px; margin: 0 0 18px; overflow: hidden; }
+.balken > div { height: 5px; background: var(--akzent); width: 0; transition: width .2s; }
+.anweisung { color: var(--leise); font-size: 0.92rem; margin: 0 0 6px; }
+.frage { font-size: 1.15rem; font-weight: 600; line-height: 1.45; margin: 0 0 18px; }
+textarea { width: 100%; min-height: 140px; font: inherit; padding: 12px; border-radius: 12px; border: 1px solid var(--linie); resize: vertical; margin: 0 0 6px; }
+.zaehler { text-align: right; font-size: 0.8rem; color: var(--leise); margin: 0 0 12px; }
+.block-item { border-top: 1px solid var(--linie); padding: 14px 0 6px; }
+.block-item .frage { font-size: 1rem; margin-bottom: 10px; }
+.skala-reihe { display: grid; grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); gap: 6px; margin-bottom: 8px; }
+.skala-reihe button { padding: 10px 4px; font-size: 0.8rem; margin: 0; }
+.skala-reihe button + button { margin-top: 0; }
+.fertig-symbol { width: 52px; height: 52px; border-radius: 50%; background: var(--akzent-hell); color: var(--akzent);
+  display: flex; align-items: center; justify-content: center; font-size: 28px; margin: 0 auto 10px; }
+.mitte { text-align: center; }
+.kartenbild { width: 100%; max-width: 420px; display: block; margin: 14px auto; border-radius: 14px; border: 1px solid var(--linie); background: #fff; }
+.fehler { color: #a32d2d; font-size: 0.9rem; margin: 6px 0 10px; }
