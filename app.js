@@ -10,6 +10,9 @@
   const te = new TextEncoder(), td = new TextDecoder();
   const EPOCH = Date.UTC(2020, 0, 1);
   const NR_ALPHABET = "ACDEFHJKLMNPRTUVWXY34679";
+  // Nur in der lokalen Vorschau (Programm "Klinische Fragebögen") vorhanden, nie auf GitHub
+  const API = location.pathname.replace(/formular\/[^/]*$/, "") + "api/";
+  let VORSCHAU = false;
 
   // ---------- Hilfsfunktionen ----------
   const b64u = {
@@ -55,6 +58,7 @@
   // #f1.<base64url>: Version | Link-ID (12) | Ablauf (Tage seit 2020, u16) | Praxisschlüssel (65) | Tests
   function linkLesen(hash) {
     if (hash.startsWith("#r1.")) return { modus: "rueckgabe" };
+    if (hash.startsWith("#vorschau=")) return { modus: "vorschau", id: decodeURIComponent(hash.slice(10)) };
     if (!hash.startsWith("#f1.")) return null;
     const b = b64u.dec(hash.slice(4)); let o = 0;
     if (b[o++] !== 1) return null;
@@ -99,13 +103,19 @@
         if (ab.einleitung) s.push({ typ: "intro", def, kopf, text: ab.einleitung });
         (ab.zusatz || []).forEach(f => s.push({ typ: f.typ, def, kopf, feld: f }));
         if (!ab.items.length) return;
-        if (def.darstellung === "block") s.push({ typ: "block", def, kopf, ab });
-        else ab.items.forEach(it => s.push({ typ: "item", def, kopf, ab, item: it }));
+        if (def.darstellung === "block") {
+          let gruppe = [];
+          const fertig = () => { if (gruppe.length) { s.push({ typ: "block", def, kopf, ab: Object.assign({}, ab, { items: gruppe }) }); gruppe = []; } };
+          ab.items.forEach(it => { if (typOf(it) === "skala") gruppe.push(it); else { fertig(); s.push({ typ: "item", def, kopf, ab, item: it }); } });
+          fertig();
+        } else ab.items.forEach(it => s.push({ typ: "item", def, kopf, ab, item: it }));
       });
     });
     return s;
   }
   function alleItems(def) { return def.abschnitte.flatMap(a => a.items); }
+  function typOf(it) { return it.typ || "skala"; }
+  function leer(v) { return v === undefined || v === null || v === "" || (Array.isArray(v) && !v.length); }
 
   // ---------- Hauptprogramm ----------
   let L, TESTS, SCHRITTE, ZUSTAND, KEY;
@@ -117,6 +127,15 @@
     try { L = linkLesen(location.hash); } catch (e) { L = null; }
     if (!L) return meldung("Link unvollständig", "Bitte öffnen Sie den Link genau so, wie Sie ihn von Ihrer Therapeutin bekommen haben. Manchmal hilft es, ihn direkt aus der Nachricht anzutippen statt ihn zu kopieren.");
     if (L.modus === "rueckgabe") return meldung("Verschlüsselte Rückgabe", "Diese Rückgabe ist verschlüsselt und kann nur von Ihrer Therapeutin geöffnet werden. Hier ist nichts weiter zu tun.");
+    if (L.modus === "vorschau") {
+      try {
+        const r = await fetch(API + "test/" + encodeURIComponent(L.id), { cache: "no-store" });
+        if (!r.ok) throw new Error();
+        const def = await r.json(); def._key = def.id + "-" + def.version; TESTS = [def];
+      } catch (e) { return meldung("Vorschau nicht möglich", "Die Testdefinition konnte nicht geladen werden."); }
+      VORSCHAU = true; SCHRITTE = schritteBauen(TESTS); KEY = "fbvorschau." + L.id; ZUSTAND = speicher.get(KEY);
+      return startseite();
+    }
     if (Date.now() > L.ablauf.getTime() + 86400000) return meldung("Link abgelaufen", "Dieser Fragebogen-Link ist nicht mehr gültig. Bitte wenden Sie sich an Ihre Therapeutin, wenn Sie ihn noch brauchen.");
     if (await istGesperrt(L.linkId)) return meldung("Fragebogen abgeschlossen", "Dieser Fragebogen ist abgeschlossen. Danke für Ihre Mitarbeit.");
     try { TESTS = await Promise.all(L.tests.map(testLaden)); }
@@ -134,6 +153,7 @@
     const laufend = ZUSTAND && ZUSTAND.pos > 0;
     const speicherOk = speicher.set("fb.test", 1); speicher.del("fb.test");
     zeige(`<div class="karte">
+      ${VORSCHAU ? `<div class="hinweis">Vorschau: So sieht die Patientin den Fragebogen. Am Ende wird ein Probelauf ausgewertet, es wird nichts verschickt.</div>` : ""}
       <p class="leise">Fragebogen für Sie</p>
       <h1>Willkommen. Danke, dass Sie sich die Zeit nehmen.</h1>
       <div class="kasten">
@@ -185,9 +205,27 @@
       html += `<p class="frage">${esc(s.feld.frage)}</p>` + s.feld.optionen.map((o, k) =>
         `<button class="option${v === k ? " gewaehlt" : ""}" data-k="${k}">${esc(o)}</button>`).join("");
     } else if (s.typ === "item") {
-      const sk = s.def.skalen[s.item.skala]; const v = antwort(s.def, s.item.id);
-      html += `${s.ab.anweisung ? `<p class="anweisung">${esc(s.ab.anweisung)}</p>` : ""}<p class="frage">${esc(s.item.text)}</p>` +
-        sk.labels.map((lab, k) => `<button class="option${v === k ? " gewaehlt" : ""}" data-k="${k}">${esc(lab)}</button>`).join("");
+      const it = s.item, t = typOf(it);
+      html += `${s.ab.anweisung ? `<p class="anweisung">${esc(s.ab.anweisung)}</p>` : ""}<p class="frage">${esc(it.text)}</p>`;
+      if (t === "skala") {
+        const sk = s.def.skalen[it.skala]; const v = antwort(s.def, it.id);
+        html += sk.labels.map((lab, k) => `<button class="option${v === k ? " gewaehlt" : ""}" data-k="${k}">${esc(lab)}</button>`).join("");
+      } else if (t === "mehrfach") {
+        const v = zusatz(s.def, it.id) || [];
+        html += `<p class="leise">Mehrere Antworten möglich.</p>` + it.optionen.map((o, k) =>
+          `<button class="option mehr${v.includes(k) ? " gewaehlt" : ""}" data-k="${k}">${esc(o)}</button>`).join("") +
+          `<div id="fehl" class="fehler"></div><button class="primaer" id="w">Weiter</button>`;
+      } else if (t === "text") {
+        const v = zusatz(s.def, it.id) || "";
+        html += `${it.hinweis ? `<p class="leise">${esc(it.hinweis)}</p>` : ""}<textarea id="txt" maxlength="20000">${esc(v)}</textarea>
+          <div class="zaehler" id="zz">${v.length} Zeichen</div><div id="fehl" class="fehler"></div>
+          <button class="primaer" id="w">Weiter</button>${it.pflicht ? "" : `<button id="ueber">Überspringen</button>`}`;
+      } else if (t === "zahl") {
+        const v = zusatz(s.def, it.id);
+        html += `<input id="zahl" type="number" inputmode="decimal" ${it.min !== undefined ? `min="${it.min}"` : ""} ${it.max !== undefined ? `max="${it.max}"` : ""} value="${v === undefined ? "" : esc(String(v))}">
+          ${it.einheit ? `<p class="leise">${esc(it.einheit)}</p>` : ""}<div id="fehl" class="fehler"></div>
+          <button class="primaer" id="w">Weiter</button>${it.pflicht ? "" : `<button id="ueber">Überspringen</button>`}`;
+      }
     } else if (s.typ === "block") {
       html += `${s.ab.anweisung ? `<p class="anweisung">${esc(s.ab.anweisung)}</p>` : ""}` + s.ab.items.map(it => {
         const sk = s.def.skalen[it.skala]; const v = antwort(s.def, it.id);
@@ -201,13 +239,42 @@
     document.getElementById("zurueck").onclick = () => i > 0 ? schritt(i - 1) : startseite();
     const w = document.getElementById("w");
     if (s.typ === "intro") w.onclick = weiter;
+    const fehl = t => { const f = document.getElementById("fehl"); if (f) f.textContent = t; };
+    if (s.typ === "item" && typOf(s.item) === "mehrfach") {
+      const auswahl = (zusatz(s.def, s.item.id) || []).slice();
+      app.querySelectorAll("button.mehr").forEach(b => b.onclick = () => {
+        const k = Number(b.dataset.k); const i = auswahl.indexOf(k);
+        if (i >= 0) auswahl.splice(i, 1); else auswahl.push(k);
+        auswahl.sort((x, y) => x - y); setzeZusatz(s.def, s.item.id, auswahl.slice());
+        b.classList.toggle("gewaehlt", i < 0); fehl("");
+      });
+      w.onclick = () => { if (s.item.pflicht && !auswahl.length) return fehl("Bitte mindestens eine Antwort wählen."); weiter(); };
+    }
+    if (s.typ === "item" && typOf(s.item) === "text") {
+      const ta = document.getElementById("txt");
+      ta.oninput = () => { setzeZusatz(s.def, s.item.id, ta.value); document.getElementById("zz").textContent = ta.value.length + " Zeichen"; fehl(""); };
+      w.onclick = () => { if (s.item.pflicht && !ta.value.trim()) return fehl("Bitte etwas eintragen."); weiter(); };
+      const u = document.getElementById("ueber"); if (u) u.onclick = weiter;
+    }
+    if (s.typ === "item" && typOf(s.item) === "zahl") {
+      const ein = document.getElementById("zahl");
+      ein.oninput = () => { fehl(""); setzeZusatz(s.def, s.item.id, ein.value === "" ? undefined : Number(ein.value)); };
+      w.onclick = () => {
+        if (ein.value === "") return s.item.pflicht ? fehl("Bitte eine Zahl eintragen.") : weiter();
+        const z = Number(ein.value);
+        if (isNaN(z) || (s.item.min !== undefined && z < s.item.min) || (s.item.max !== undefined && z > s.item.max))
+          return fehl(`Bitte eine Zahl${s.item.min !== undefined ? " ab " + s.item.min : ""}${s.item.max !== undefined ? " bis " + s.item.max : ""} eintragen.`);
+        weiter();
+      };
+      const u = document.getElementById("ueber"); if (u) u.onclick = weiter;
+    }
     if (s.typ === "text") {
       const ta = document.getElementById("txt");
       ta.oninput = () => { setzeZusatz(s.def, s.feld.id, ta.value); document.getElementById("zz").textContent = ta.value.length + " Zeichen"; };
       w.onclick = weiter;
       const u = document.getElementById("ueber"); if (u) u.onclick = weiter;
     }
-    if (s.typ === "auswahl" || s.typ === "item") {
+    if (s.typ === "auswahl" || (s.typ === "item" && typOf(s.item) === "skala")) {
       app.querySelectorAll("button.option").forEach(b => b.onclick = () => {
         const k = Number(b.dataset.k);
         if (s.typ === "auswahl") setzeZusatz(s.def, s.feld.id, k); else setzeAntwort(s.def, s.item.id, k);
@@ -232,7 +299,8 @@
   function offeneSchritte() {
     const offen = [];
     SCHRITTE.forEach((s, i) => {
-      if (s.typ === "item" && antwort(s.def, s.item.id) === undefined) offen.push(i);
+      if (s.typ === "item" && typOf(s.item) === "skala" && antwort(s.def, s.item.id) === undefined) offen.push(i);
+      if (s.typ === "item" && typOf(s.item) !== "skala" && s.item.pflicht && leer(zusatz(s.def, s.item.id))) offen.push(i);
       if (s.typ === "block" && s.ab.items.some(it => antwort(s.def, it.id) === undefined)) offen.push(i);
       if (s.typ === "auswahl" && s.feld.pflicht && zusatz(s.def, s.feld.id) === undefined) offen.push(i);
     });
@@ -291,9 +359,13 @@
     const t = {}; let fragen = 0, beantwortet = 0;
     TESTS.forEach(def => {
       const items = alleItems(def); fragen += items.length;
-      const a = items.map(it => { const v = antwort(def, it.id); if (v !== undefined) beantwortet++; return v === undefined ? "-" : v.toString(36); }).join("");
+      const a = items.map(it => {
+        if (typOf(it) !== "skala") { if (!leer(zusatz(def, it.id))) beantwortet++; return "-"; }
+        const v = antwort(def, it.id); if (v !== undefined) beantwortet++; return v === undefined ? "-" : v.toString(36);
+      }).join("");
       t[def._key] = { a, x: ZUSTAND.x[def._key] || {} };
     });
+    if (VORSCHAU) return probelauf(t, ende);
     const nutzdaten = { v: 1, l: L.linkIdText, b: ZUSTAND.b, e: lokalISO(ende), t };
     const umschlag = await verschluesseln(L.pub, await komprimieren(te.encode(JSON.stringify(nutzdaten))));
     const text = b64u.enc(umschlag);
@@ -310,6 +382,39 @@
     speicher.set(KEY + ".letzte", letzte);
     speicher.del(KEY); ZUSTAND = null;
     karteZeigen(letzte, false);
+  }
+
+  // ---------- Probelauf (nur Vorschau) ----------
+  async function probelauf(t, ende) {
+    const def = TESTS[0]; let r;
+    try {
+      const antwortR = await fetch(API + "test/" + encodeURIComponent(def.id) + "/probe", {
+        method: "POST", headers: { "Content-Type": "application/json", "X-Fragebogen": "1" },
+        body: JSON.stringify({ a: t[def._key].a, x: t[def._key].x, b: ZUSTAND.b, e: lokalISO(ende) })
+      });
+      r = await antwortR.json();
+      if (!antwortR.ok) throw new Error(r.detail || "Fehler");
+    } catch (e) { return meldung("Probelauf nicht möglich", String(e.message || e)); }
+    speicher.del(KEY); ZUSTAND = null;
+    const a = r.auswertung;
+    zeige(`<div class="karte"><div class="hinweis">Probelauf – nichts wurde verschickt.</div>
+      <h1>Auswertung des Probelaufs</h1>
+      ${a.diagnose ? `<p><b>Ergebnis:</b> ${esc(a.diagnose)}</p>` : ""}
+      <div class="kasten">${a.kennwerte.map(k => `<div>${esc(k[0])}: <b>${esc(String(k[1]))}</b> ${esc(k[2] || "")}</div>`).join("")}</div>
+      <h2>So wurden Ihre Antworten verstanden</h2>
+      <div class="kasten">${alleItems(def).map(it => {
+        const v = r.antworten[it.id]; let zeige = "– keine Antwort –";
+        if (v !== undefined) {
+          if (typOf(it) === "skala") { const sk = def.skalen[it.skala]; const i = sk.werte.indexOf(v); zeige = `${i >= 0 ? sk.labels[i] : "?"} = ${v} Punkte`; }
+          else zeige = Array.isArray(v) ? v.join(", ") : String(v);
+        }
+        const kurz = it.text.length > 70 ? it.text.slice(0, 68) + " …" : it.text;
+        return `<div class="probezeile"><span class="leise">${esc(it.id)}</span> ${esc(kurz)}<br>→ <b>${esc(zeige)}</b></div>`;
+      }).join("")}
+      ${Object.entries(r.zusatz).map(([k, v]) => `<div class="probezeile"><span class="leise">${esc(k)}</span><br>→ <b>${esc(String(v))}</b></div>`).join("")}</div>
+      ${r.excel ? `<p class="leise">Eine Probe-Excel im Format der Patientenordner wurde erstellt: ${esc(r.excel)}</p>` : ""}
+      <button class="primaer" id="nochmal">Vorschau neu starten</button></div>`);
+    document.getElementById("nochmal").onclick = () => { ZUSTAND = { b: lokalISO(new Date()), pos: 0, a: {}, x: {} }; sichern(); schritt(0); };
   }
 
   // ---------- Rückgabe-Karte ----------
