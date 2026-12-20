@@ -109,3 +109,8 @@ button.leise-knopf { background: transparent; border: none; color: #6b7b80; font
 .block-item.versteckt { display: none; }
 .block-item.folgefrage { margin-left: 22px; border-left: 3px solid var(--linie); padding-left: 10px; }
 .block-item.folgefrage .frage { font-weight: 500; font-size: .95rem; }
+.block-item.offen-markiert { background: #fdecea; border: 2px solid #c0392b; border-radius: 12px; padding: 8px 10px; }
+.block-item.offen-markiert .frage { color: #8e1f15; }
+p.frage.offen-markiert { background: #fdecea; border-left: 4px solid #c0392b; padding: 8px 10px; border-radius: 8px; color: #8e1f15; }
+.offen-text { color: #c0392b; font-weight: 600; margin: 4px 0; }
+#fehl.fehler, .fehler { color: #c0392b; font-weight: 600; }
