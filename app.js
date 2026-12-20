@@ -184,7 +184,7 @@
     return v >= (w.ab ?? 1);
   }
   function hauptNummer(def, it) {   // Folgefragen bekommen keine eigene Nummer
-    let n = 0; for (const x of alleItems(def)) { if (!x.nur_wenn) n++; if (x === it) return x.nur_wenn ? "" : n; } return "";
+    let n = 0; for (const x of alleItems(def)) { const ohne = x.nur_wenn || x.ohne_nummer; if (!ohne) n++; if (x === it) return ohne ? "" : n; } return "";
   }
   function typOf(it) { return it.typ || "skala"; }
   function leer(v) { return v === undefined || v === null || v === "" || (Array.isArray(v) && !v.length); }
@@ -393,7 +393,7 @@
         const nr = hauptNummer(s.def, it);   // laufende Nummer im Bogen, z. B. »15.«; Folgefragen ohne Nummer
         const bed = it.nur_wenn ? ` folgefrage${itemAktiv(s.def, it) ? "" : " versteckt"}` : "";
         const rot = ZEIGE_OFFEN && v === undefined && itemAktiv(s.def, it) ? " offen-markiert" : "";
-        return `<div class="block-item${v !== undefined ? " erledigt" : ""}${bed}${rot}" data-id="${esc(it.id)}"><p class="frage">${nr !== "" ? `<span class="nr">${nr}.</span> ` : `<span class="nr">↳</span> `}${esc(it.text)}</p>${it.hinweis ? `<p class="leise">${esc(it.hinweis)}</p>` : ""}<div class="skala-reihe${kf ? " zahlen" : ""}">` +
+        return `<div class="block-item${v !== undefined ? " erledigt" : ""}${bed}${rot}" data-id="${esc(it.id)}"><p class="frage">${nr !== "" ? `<span class="nr">${nr}.</span> ` : it.ohne_nummer ? "" : `<span class="nr">↳</span> `}${esc(it.text)}</p>${it.hinweis ? `<p class="leise">${esc(it.hinweis)}</p>` : ""}<div class="skala-reihe${kf ? " zahlen" : ""}">` +
           sk.labels.map((lab, k) => `<button class="${v === k ? "option gewaehlt" : "option"}" data-i="${esc(it.id)}" data-k="${k}" title="${esc(lab)}" aria-label="${esc(lab)}">${kf ? `<b>${esc(nummer(sk, k))}</b>${tabelle ? "" : `<span class="lab">${esc(lab)}</span>`}` : esc(lab)}</button>`).join("") + `</div></div>`;
       }).join("") + `</div><div id="fehl" class="fehler"></div><button class="primaer" id="w">Weiter</button>`;
     }
