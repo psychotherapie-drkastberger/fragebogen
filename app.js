@@ -13,6 +13,7 @@
   // Nur in der lokalen Vorschau (Programm "Klinische Fragebögen") vorhanden, nie auf GitHub
   const API = location.pathname.replace(/formular\/[^/]*$/, "") + "api/";
   let VORSCHAU = false;
+  let ZEIGE_OFFEN = false;   // nach »Fast geschafft«: offene Fragen rot markieren und direkt von einer zur nächsten springen
 
   // ---------- Hilfsfunktionen ----------
   const b64u = {
@@ -331,7 +332,11 @@
     if (!sichtbar(SCHRITTE[i])) return schritt(i + richtung, richtung);
     ZUSTAND.pos = i; sichern();
     const s = SCHRITTE[i];
-    const weiter = () => schritt(i + 1);
+    const weiter = () => {
+      if (!ZEIGE_OFFEN) return schritt(i + 1);
+      const nxt = offeneSchritte().find(k => k > i);
+      return nxt === undefined ? abschluss() : schritt(nxt);
+    };
     let html = `<div class="karte">${kopfHTML(i, s)}`;
     if (s.typ === "intro") {
       html += `${s.titel ? `<h2>${esc(s.titel)}</h2>` : ""}${absaetze(s.text)}${bildHTML(s)}<button class="primaer" id="w">Weiter</button>`;
@@ -348,7 +353,8 @@
         `<button class="option${v === k ? " gewaehlt" : ""}" data-k="${k}">${esc(o)}</button>`).join("");
     } else if (s.typ === "item") {
       const it = s.item, t = typOf(it);
-      html += `${s.ab.anweisung ? `<p class="anweisung">${esc(s.ab.anweisung)}</p>` : ""}<p class="frage">${esc(it.text)}</p>`;
+      const istOffen = ZEIGE_OFFEN && (t === "skala" ? antwort(s.def, it.id) === undefined : (it.pflicht && leer(zusatz(s.def, it.id))));
+      html += `${s.ab.anweisung ? `<p class="anweisung">${esc(s.ab.anweisung)}</p>` : ""}${istOffen ? `<p class="offen-text">Diese Frage ist noch offen.</p>` : ""}<p class="frage${istOffen ? " offen-markiert" : ""}">${esc(it.text)}</p>`;
       // Übersetzte Fassung bzw. übersetztes Item: ganz klein vermerkt (Birgit, 20.12.2026)
       if (it.uebersetzt || s.def.hinweis_uebersetzung) html += `<p class="uebersetzt">übersetzt</p>`;
       if (t === "skala") {
@@ -386,7 +392,8 @@
         const sk = s.def.skalen[it.skala]; const v = antwort(s.def, it.id); const kf = kurzform(sk);
         const nr = hauptNummer(s.def, it);   // laufende Nummer im Bogen, z. B. »15.«; Folgefragen ohne Nummer
         const bed = it.nur_wenn ? ` folgefrage${itemAktiv(s.def, it) ? "" : " versteckt"}` : "";
-        return `<div class="block-item${v !== undefined ? " erledigt" : ""}${bed}" data-id="${esc(it.id)}"><p class="frage">${nr !== "" ? `<span class="nr">${nr}.</span> ` : `<span class="nr">↳</span> `}${esc(it.text)}</p>${it.hinweis ? `<p class="leise">${esc(it.hinweis)}</p>` : ""}<div class="skala-reihe${kf ? " zahlen" : ""}">` +
+        const rot = ZEIGE_OFFEN && v === undefined && itemAktiv(s.def, it) ? " offen-markiert" : "";
+        return `<div class="block-item${v !== undefined ? " erledigt" : ""}${bed}${rot}" data-id="${esc(it.id)}"><p class="frage">${nr !== "" ? `<span class="nr">${nr}.</span> ` : `<span class="nr">↳</span> `}${esc(it.text)}</p>${it.hinweis ? `<p class="leise">${esc(it.hinweis)}</p>` : ""}<div class="skala-reihe${kf ? " zahlen" : ""}">` +
           sk.labels.map((lab, k) => `<button class="${v === k ? "option gewaehlt" : "option"}" data-i="${esc(it.id)}" data-k="${k}" title="${esc(lab)}" aria-label="${esc(lab)}">${kf ? `<b>${esc(nummer(sk, k))}</b>${tabelle ? "" : `<span class="lab">${esc(lab)}</span>`}` : esc(lab)}</button>`).join("") + `</div></div>`;
       }).join("") + `</div><div id="fehl" class="fehler"></div><button class="primaer" id="w">Weiter</button>`;
     }
@@ -417,19 +424,19 @@
         auswahl.sort((x, y) => x - y); setzeZusatz(s.def, s.item.id, auswahl.slice());
         b.classList.toggle("gewaehlt", i < 0); fehl("");
       });
-      w.onclick = () => { if ((!VORSCHAU && s.item.pflicht) && !auswahl.length) return fehl("Bitte mindestens eine Antwort wählen."); weiter(); };
+      w.onclick = () => { if (s.item.pflicht && !auswahl.length) return fehl("Bitte mindestens eine Antwort wählen."); weiter(); };
     }
     if (s.typ === "item" && typOf(s.item) === "text") {
       const ta = document.getElementById("txt");
       ta.oninput = () => { setzeZusatz(s.def, s.item.id, ta.value); document.getElementById("zz").textContent = ta.value.length + " Zeichen"; fehl(""); };
-      w.onclick = () => { if ((!VORSCHAU && s.item.pflicht) && !ta.value.trim()) return fehl("Bitte etwas eintragen."); weiter(); };
+      w.onclick = () => { if (s.item.pflicht && !ta.value.trim()) return fehl("Bitte etwas eintragen."); weiter(); };
       const u = document.getElementById("ueber"); if (u) u.onclick = weiter;
     }
     if (s.typ === "item" && typOf(s.item) === "zahl") {
       const ein = document.getElementById("zahl");
       ein.oninput = () => { fehl(""); setzeZusatz(s.def, s.item.id, ein.value === "" ? undefined : Number(ein.value)); };
       w.onclick = () => {
-        if (ein.value === "") return (!VORSCHAU && s.item.pflicht) ? fehl("Bitte eine Zahl eintragen.") : weiter();
+        if (ein.value === "") return s.item.pflicht ? fehl("Bitte eine Zahl eintragen.") : weiter();
         const z = Number(ein.value);
         if (isNaN(z) || (s.item.min !== undefined && z < s.item.min) || (s.item.max !== undefined && z > s.item.max))
           return fehl(`Bitte eine Zahl${s.item.min !== undefined ? " ab " + s.item.min : ""}${s.item.max !== undefined ? " bis " + s.item.max : ""} eintragen.`);
@@ -456,7 +463,7 @@
         setzeAntwort(s.def, b.dataset.i, Number(b.dataset.k));
         b.parentElement.querySelectorAll("button").forEach(x => x.classList.remove("gewaehlt"));
         b.classList.add("gewaehlt"); document.getElementById("fehl").textContent = "";
-        const eintrag = b.closest(".block-item"); if (eintrag) eintrag.classList.add("erledigt");
+        const eintrag = b.closest(".block-item"); if (eintrag) { eintrag.classList.add("erledigt"); eintrag.classList.remove("offen-markiert"); }
         // Folgefragen dieser Frage ein- oder ausblenden; ausgeblendete Antworten verwerfen
         s.ab.items.filter(it => it.nur_wenn && it.nur_wenn.item === b.dataset.i).forEach(it => {
           const el = app.querySelector(`.block-item[data-id="${CSS.escape(it.id)}"]`); if (!el) return;
@@ -472,8 +479,15 @@
         else if (!naechste) setTimeout(() => w.scrollIntoView({ behavior: "smooth", block: "center" }), 120);
       });
       w.onclick = () => {
-        const offen = s.ab.items.filter(it => itemAktiv(s.def, it) && antwort(s.def, it.id) === undefined).length;
-        if (offen && !VORSCHAU) { document.getElementById("fehl").textContent = offen === 1 ? "Eine Frage ist noch offen." : `${offen} Fragen sind noch offen.`; return; }
+        // Birgit (20.12.2026): Weiter erst, wenn alles beantwortet ist; offene Fragen rot markieren (auch in der Vorschau – frei springen geht dort über die Leiste)
+        const offeneItems = s.ab.items.filter(it => itemAktiv(s.def, it) && antwort(s.def, it.id) === undefined);
+        const offen = offeneItems.length;
+        if (offen) {
+          offeneItems.forEach(it => { const el = app.querySelector(`.block-item[data-id="${CSS.escape(it.id)}"]`); if (el) el.classList.add("offen-markiert"); });
+          document.getElementById("fehl").textContent = (offen === 1 ? "Eine Frage ist noch offen" : `${offen} Fragen sind noch offen`) + " – rot markiert. Bitte beantworten Sie sie, dann geht es weiter.";
+          const erstes = app.querySelector(".block-item.offen-markiert"); if (erstes) erstes.scrollIntoView({ behavior: "smooth", block: "center" });
+          return;
+        }
         hilfeOderWeiter(s.def, s.ab.items.map(it => it.id), weiter);
       };
     }
@@ -505,7 +519,7 @@
   }
   function feldFehler(def, f) {
     const v = zusatz(def, f.id), leer_ = v === undefined || v === null || v === "" || v === false;
-    if (leer_) return (!VORSCHAU && f.pflicht) ? (f.typ === "zustimmung" ? "Bitte bestätigen." : f.typ === "unterschrift" ? "Bitte unterschreiben." : "Bitte ausfüllen.") : "";
+    if (leer_) return f.pflicht ? (f.typ === "zustimmung" ? "Bitte bestätigen." : f.typ === "unterschrift" ? "Bitte unterschreiben." : "Bitte ausfüllen.") : "";
     if (f.format === "svnr" && !svnrOk(v)) return "Bitte die 10-stellige Sozialversicherungsnummer prüfen.";
     if (f.format === "email" && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)) return "Bitte eine gültige E-Mail-Adresse eingeben.";
     if (f.format === "zahl" && !/^\d+$/.test(String(v).trim())) return "Bitte nur eine Zahl eingeben.";
@@ -650,9 +664,10 @@
       zeige(`<div class="karte"><h1>Fast geschafft</h1>
         <p>${offen.length === 1 ? "Eine Frage ist noch offen." : offen.length + " Fragen sind noch offen."} Bitte beantworten Sie sie noch, damit Ihre Angaben vollständig ausgewertet werden können.</p>
         <button class="primaer" id="hin">Zur ersten offenen Frage</button></div>`);
-      document.getElementById("hin").onclick = () => schritt(offen[0]);
+      document.getElementById("hin").onclick = () => { ZEIGE_OFFEN = true; schritt(offen[0]); };
       return;
     }
+    ZEIGE_OFFEN = false;
     zeige(`<div class="karte"><h1>Alle Fragen beantwortet</h1>
       <p>Wenn Sie fertig sind, werden Ihre Antworten jetzt auf diesem Gerät verschlüsselt und an Ihre Therapeutin gesendet. Danach können Sie nichts mehr ändern.</p>
       <button class="primaer" id="fertig">Absenden</button><button id="pruef">Noch einmal durchsehen</button></div>`);
