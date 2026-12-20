@@ -83,7 +83,7 @@
     const key = await crypto.subtle.importKey("raw", t.key, "AES-GCM", false, ["decrypt"]);
     const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv: buf.slice(0, 12) }, key, buf.slice(12));
     const def = JSON.parse(td.decode(new Uint8Array(pt)));
-    def._key = t.id; return def;
+    def._key = t.id; def._schluessel = t.key; return def;
   }
 
   async function istGesperrt(linkId) {
@@ -102,7 +102,8 @@
     tests.forEach((def, ti) => {
       const kopf = tests.length > 1 ? `Bogen ${ti + 1}/${tests.length}` : "";
       def.abschnitte.forEach(ab => {
-        if (ab.einleitung) s.push({ typ: "intro", def, kopf, text: ab.einleitung });
+        if (ab.einleitung) s.push({ typ: "intro", def, kopf, text: ab.einleitung, titel: ab.gruppe ? "" : ab.titel, ab });
+        if (ab.gruppe) { s.push({ typ: "gruppe", def, kopf, ab }); return; }
         (ab.zusatz || []).forEach(f => s.push({ typ: f.typ, def, kopf, feld: f }));
         if (!ab.items.length) return;
         if (def.darstellung === "block") {
@@ -120,7 +121,7 @@
   function leer(v) { return v === undefined || v === null || v === "" || (Array.isArray(v) && !v.length); }
 
   // ---------- Hauptprogramm ----------
-  let L, TESTS, SCHRITTE, ZUSTAND, KEY;
+  let L, TESTS, SCHRITTE, ZUSTAND, KEY, VERTRAG = [];
 
   async function start() {
     if (!window.crypto || !crypto.subtle) {
@@ -150,7 +151,8 @@
 
   function startseite() {
     const nItems = TESTS.reduce((s, d) => s + alleItems(d).length, 0);
-    const minuten = Math.max(2, Math.round(nItems * CFG.sekundenProItem / 60));
+    const nVertrag = TESTS.filter(d => d.art === "vertrag").length;
+    const minuten = Math.max(2, Math.round(nItems * CFG.sekundenProItem / 60)) + nVertrag * 10;
     const letzte = speicher.get(KEY + ".letzte");
     const laufend = ZUSTAND && ZUSTAND.pos > 0;
     const speicherOk = speicher.set("fb.test", 1); speicher.del("fb.test");
@@ -160,7 +162,7 @@
       <p class="leise">Fragebogen für Sie</p>
       <h1>Willkommen. Danke, dass Sie sich die Zeit nehmen.</h1>
       <div class="kasten">
-        <div>${TESTS.length === 1 ? "1 Fragebogen" : TESTS.length + " Fragebögen"}, ${nItems} Fragen</div>
+        <div>${nVertrag && TESTS.length === 1 ? esc(TESTS[0].titel) : (TESTS.length === 1 ? "1 Fragebogen" : TESTS.length + " Fragebögen") + (nItems ? `, ${nItems} Fragen` : "")}</div>
         <div>etwa ${minuten} Minuten</div>
         <div>Pausieren ist jederzeit möglich</div>
       </div>
@@ -190,14 +192,23 @@
       <div class="balken"><div data-pct="${pct}"></div></div>`;
   }
 
-  function schritt(i) {
+  function sichtbar(s) {
+    const w = s.ab && s.ab.wenn; if (!w) return true;
+    const v = zusatz(s.def, w.feld); return v !== undefined && v >= (w.ab || 1);
+  }
+  function schritt(i, richtung) {
+    richtung = richtung || 1;
+    if (i < 0) return startseite();
     if (i >= SCHRITTE.length) return abschluss();
+    if (!sichtbar(SCHRITTE[i])) return schritt(i + richtung, richtung);
     ZUSTAND.pos = i; sichern();
     const s = SCHRITTE[i];
     const weiter = () => schritt(i + 1);
     let html = `<div class="karte">${kopfHTML(i, s)}`;
     if (s.typ === "intro") {
-      html += `<p>${esc(s.text)}</p><button class="primaer" id="w">Weiter</button>`;
+      html += `${s.titel ? `<h2>${esc(s.titel)}</h2>` : ""}${absaetze(s.text)}<button class="primaer" id="w">Weiter</button>`;
+    } else if (s.typ === "gruppe") {
+      html += gruppeHTML(s);
     } else if (s.typ === "text") {
       const v = zusatz(s.def, s.feld.id) || "";
       html += `<p class="frage">${esc(s.feld.frage)}</p>${s.feld.hinweis ? `<p class="leise">${esc(s.feld.hinweis)}</p>` : ""}
@@ -240,7 +251,8 @@
     html += `</div>`;
     zeige(html);
     const bal = app.querySelector(".balken > div"); if (bal) bal.style.width = bal.dataset.pct + "%";
-    document.getElementById("zurueck").onclick = () => i > 0 ? schritt(i - 1) : startseite();
+    document.getElementById("zurueck").onclick = () => schritt(i - 1, -1);
+    if (s.typ === "gruppe") gruppeVerdrahten(s, weiter);
     const w = document.getElementById("w");
     if (s.typ === "intro") w.onclick = weiter;
     const fehl = t => { const f = document.getElementById("fehl"); if (f) f.textContent = t; };
@@ -300,6 +312,140 @@
     }
   }
 
+  // ---------- Formularseiten (mehrere Felder, z. B. Therapievertrag) ----------
+  function absaetze(text) {
+    let html = "", liste = false;
+    String(text || "").split("\n").forEach(z => {
+      const l = /^[-•]\s+/.test(z);
+      if (l && !liste) { html += "<ul>"; liste = true; }
+      if (!l && liste) { html += "</ul>"; liste = false; }
+      html += l ? `<li>${esc(z.replace(/^[-•]\s+/, ""))}</li>` : `<p>${esc(z)}</p>`;
+    });
+    return html + (liste ? "</ul>" : "");
+  }
+  function heute() { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; }
+  function vorgabe(def, f) {
+    let v = zusatz(def, f.id);
+    if (v === undefined && f.vorgabe !== undefined) v = f.vorgabe === "heute" ? heute() : f.vorgabe;
+    if (v === undefined && f.vorgabe_aus) { const q = zusatz(def, f.vorgabe_aus); if (q) v = f.gross ? String(q).toUpperCase() : q; }
+    return v;
+  }
+  function svnrOk(v) {
+    const z = String(v || "").replace(/\s/g, ""); if (!/^\d{10}$/.test(z)) return false;
+    const g = [3, 7, 9, 0, 5, 8, 4, 2, 1, 6]; let sum = 0;
+    for (let i = 0; i < 10; i++) sum += Number(z[i]) * g[i];
+    return sum % 11 === Number(z[3]);
+  }
+  function feldFehler(def, f) {
+    const v = zusatz(def, f.id), leer_ = v === undefined || v === null || v === "" || v === false;
+    if (leer_) return f.pflicht ? (f.typ === "zustimmung" ? "Bitte bestätigen." : f.typ === "unterschrift" ? "Bitte unterschreiben." : "Bitte ausfüllen.") : "";
+    if (f.format === "svnr" && !svnrOk(v)) return "Bitte die 10-stellige Sozialversicherungsnummer prüfen.";
+    if (f.format === "email" && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)) return "Bitte eine gültige E-Mail-Adresse eingeben.";
+    if (f.format === "zahl" && !/^\d+$/.test(String(v).trim())) return "Bitte nur eine Zahl eingeben.";
+    if (f.format === "telefon" && String(v).replace(/[^\d]/g, "").length < 6) return "Bitte eine Telefonnummer eingeben.";
+    return "";
+  }
+  function gruppeFehler(s) { return (s.ab.zusatz || []).filter(f => feldFehler(s.def, f)); }
+  function gruppeHTML(s) {
+    const def = s.def;
+    let h = `${s.ab.titel ? `<h2>${esc(s.ab.titel)}</h2>` : ""}${s.ab.anweisung ? absaetze(s.ab.anweisung) : ""}`;
+    (s.ab.zusatz || []).forEach(f => {
+      const v = vorgabe(def, f), id = "f_" + f.id, stern = f.pflicht ? " *" : "";
+      h += `<div class="feld" data-f="${esc(f.id)}">`;
+      if (f.typ === "zustimmung") h += `<label class="zustimmung"><input type="checkbox" id="${id}" ${v ? "checked" : ""}> ${esc(f.frage)}${stern}</label>`;
+      else {
+        h += `<label for="${id}">${esc(f.frage)}${stern}</label>${f.hinweis ? `<div class="leise">${esc(f.hinweis)}</div>` : ""}`;
+        if (f.typ === "text") h += `<textarea id="${id}" rows="3" maxlength="4000">${esc(v || "")}</textarea>`;
+        else if (f.typ === "auswahl") h += `<div class="optionen-reihe">${f.optionen.map((o, k) => `<label class="radio"><input type="radio" name="${id}" value="${k}" ${v === k ? "checked" : ""}> ${esc(o)}</label>`).join("")}</div>`;
+        else if (f.typ === "unterschrift") h += `<div class="unterschrift"><canvas id="${id}" width="900" height="300" aria-label="Unterschriftsfeld"></canvas>
+            <button type="button" class="klein" data-loeschen="${esc(f.id)}">Unterschrift löschen</button><span class="leise"> Mit Finger oder Maus unterschreiben</span></div>`;
+        else {
+          const typ = f.format === "datum" ? "date" : f.format === "email" ? "email" : f.format === "telefon" ? "tel" : "text";
+          const modus = f.format === "zahl" || f.format === "svnr" ? ` inputmode="numeric"` : "";
+          h += `<input id="${id}" type="${typ}"${modus} value="${esc(v || "")}" ${f.gross ? 'style="text-transform:uppercase"' : ""} autocomplete="off">`;
+        }
+      }
+      h += `<div class="fehler" id="e_${esc(f.id)}"></div></div>`;
+    });
+    return h + `<button class="primaer" id="w">Weiter</button>`;
+  }
+  function unterschriftFeld(cv, def, f) {
+    const ctx = cv.getContext("2d"); ctx.lineWidth = 4; ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.strokeStyle = "#10233f";
+    const alt = zusatz(def, f.id);
+    if (alt) { const im = new Image(); im.onload = () => ctx.drawImage(im, 0, 0); im.src = alt; }
+    let zieht = false, gemalt = !!alt;
+    const pt = e => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) * cv.width / r.width, (e.clientY - r.top) * cv.height / r.height]; };
+    cv.addEventListener("pointerdown", e => { zieht = true; cv.setPointerCapture(e.pointerId); const [x, y] = pt(e); ctx.beginPath(); ctx.moveTo(x, y); e.preventDefault(); });
+    cv.addEventListener("pointermove", e => { if (!zieht) return; const [x, y] = pt(e); ctx.lineTo(x, y); ctx.stroke(); gemalt = true; e.preventDefault(); });
+    const ende = () => { if (!zieht) return; zieht = false; if (gemalt) setzeZusatz(def, f.id, cv.toDataURL("image/png")); };
+    cv.addEventListener("pointerup", ende); cv.addEventListener("pointercancel", ende);
+    return () => { ctx.clearRect(0, 0, cv.width, cv.height); gemalt = false; setzeZusatz(def, f.id, undefined); };
+  }
+  function gruppeVerdrahten(s, weiter) {
+    const def = s.def;
+    (s.ab.zusatz || []).forEach(f => {
+      const el = document.getElementById("f_" + f.id);
+      if (vorgabe(def, f) !== undefined && zusatz(def, f.id) === undefined && f.typ !== "unterschrift") setzeZusatz(def, f.id, vorgabe(def, f));
+      if (f.typ === "zustimmung") el.onchange = () => setzeZusatz(def, f.id, el.checked);
+      else if (f.typ === "auswahl") document.querySelectorAll(`input[name="f_${f.id}"]`).forEach(r => r.onchange = () => setzeZusatz(def, f.id, Number(r.value)));
+      else if (f.typ === "unterschrift") { const loesche = unterschriftFeld(el, def, f); app.querySelector(`[data-loeschen="${f.id}"]`).onclick = loesche; }
+      else el.oninput = () => setzeZusatz(def, f.id, f.gross ? el.value.toUpperCase() : el.value);
+    });
+    document.getElementById("w").onclick = () => {
+      let erstes = null;
+      (s.ab.zusatz || []).forEach(f => {
+        const t = feldFehler(def, f); document.getElementById("e_" + f.id).textContent = t;
+        if (t && !erstes) erstes = document.querySelector(`[data-f="${f.id}"]`);
+      });
+      if (erstes) return erstes.scrollIntoView({ behavior: "smooth", block: "center" });
+      weiter();
+    };
+  }
+
+  // ---------- Unterschriebenen Vertrag als PDF erzeugen (im Browser, mit pdf-lib) ----------
+  function skriptLaden(src) {
+    return new Promise((ok, fehler) => { if (window.PDFLib) return ok(); const t = document.createElement("script"); t.src = src; t.onload = ok; t.onerror = fehler; document.head.appendChild(t); });
+  }
+  function datumDE(v) { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v || ""); return m ? `${m[3]}.${m[2]}.${m[1]}` : (v || ""); }
+  function ohneSonderzeichen(t) { return String(t).replace(/[^\x20-\x7E\u00A0-\u00FF\u20AC\u2013\u2014\u201E\u201C\u201D]/g, "?"); }
+  async function vertragPDF(def, x) {
+    await skriptLaden("vendor/pdf-lib.min.js");
+    const r = await fetch(`t/${encodeURIComponent(def._key)}.pdf.bin`, { cache: "no-cache" });
+    const buf = new Uint8Array(await r.arrayBuffer());
+    const key = await crypto.subtle.importKey("raw", def._schluessel, "AES-GCM", false, ["decrypt"]);
+    const roh = new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv: buf.slice(0, 12) }, key, buf.slice(12)));
+    const pdf = await PDFLib.PDFDocument.load(roh); const form = pdf.getForm(); const seiten = pdf.getPages();
+    def.abschnitte.forEach(ab => (ab.zusatz || []).forEach(f => {
+      const v = x[f.id];
+      if (v === undefined || v === null || v === "") return;
+      try {
+        if (f.pdf_ankreuzen && typeof v === "number" && f.pdf_ankreuzen[v]) form.getCheckBox(f.pdf_ankreuzen[v]).check();
+        else if (f.pdf_unterschrift) { /* unten */ }
+        else if (f.pdf_feld) form.getTextField(f.pdf_feld).setText(ohneSonderzeichen(f.format === "datum" ? datumDE(v) : v));
+      } catch (e) { /* Feld fehlt in der Vorlage */ }
+    }));
+    for (const ab of def.abschnitte) for (const f of (ab.zusatz || [])) {
+      if (!f.pdf_unterschrift || !x[f.id]) continue;
+      const png = await pdf.embedPng(x[f.id]); const [x0, y0, x1, y1] = f.pdf_unterschrift.rect;
+      const w = x1 - x0, h = y1 - y0, sk = Math.min(w / png.width, (h + 18) / png.height);
+      seiten[f.pdf_unterschrift.seite].drawImage(png, { x: x0, y: y0 - 4, width: png.width * sk, height: png.height * sk });
+    }
+    try { form.flatten(); } catch (e) { }
+    return new Blob([await pdf.save()], { type: "application/pdf" });
+  }
+  function vertragKnopf(def, x) {
+    const k = document.getElementById("vertragPdf"); if (!k) return;
+    k.onclick = async () => {
+      k.disabled = true; k.textContent = "PDF wird erstellt …";
+      try {
+        const blob = await vertragPDF(def, x);
+        const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `${def.kurztitel.replace(/\s+/g, "_")}_unterschrieben.pdf`;
+        document.body.appendChild(a); a.click(); a.remove(); k.textContent = "Unterschriebenen Vertrag erneut herunterladen";
+      } catch (e) { k.textContent = "Das PDF konnte nicht erstellt werden. Bitte erneut versuchen."; }
+      k.disabled = false;
+    };
+  }
+
   // Sofort-Hilfe (z. B. PHQ-9 Item 9): einmal pro Ausfüllen Hilfenummern zeigen, dann normal weiter
   function hilfeOderWeiter(def, ids, weiter) {
     const h = def.sofort_hilfe;
@@ -325,6 +471,7 @@
       if (s.typ === "item" && typOf(s.item) !== "skala" && s.item.pflicht && leer(zusatz(s.def, s.item.id))) offen.push(i);
       if (s.typ === "block" && s.ab.items.some(it => antwort(s.def, it.id) === undefined)) offen.push(i);
       if (s.typ === "auswahl" && s.feld.pflicht && zusatz(s.def, s.feld.id) === undefined) offen.push(i);
+      if (s.typ === "gruppe" && sichtbar(s) && gruppeFehler(s).length) offen.push(i);
     });
     return offen;
   }
@@ -388,6 +535,7 @@
       t[def._key] = { a, x: ZUSTAND.x[def._key] || {} };
     });
     if (VORSCHAU) return probelauf(t, ende);
+    VERTRAG = TESTS.filter(d => d.art === "vertrag").map(d => ({ def: d, x: Object.assign({}, ZUSTAND.x[d._key] || {}) }));
     const nutzdaten = { v: 1, l: L.linkIdText, b: ZUSTAND.b, e: lokalISO(ende), t };
     if (L.probe) nutzdaten.p = 1;
     const umschlag = await verschluesseln(L.pub, await komprimieren(te.encode(JSON.stringify(nutzdaten))));
@@ -437,10 +585,11 @@
       <h1>Geschafft, danke!</h1>
       <p>Ihre Antworten sind verschlüsselt bei Ihrer Therapeutin angekommen. Sie müssen nichts weiter tun.</p>
       <div class="kasten"><div>Rückgabe-Nr. <b>${esc(k.nr)}</b></div><div>ausgefüllt am ${esc(k.datumText)}</div></div>
-      <p class="leise">Sie können dieses Fenster jetzt schließen.</p>
+      ${VERTRAG.length ? `<p>Hier können Sie Ihren unterschriebenen Vertrag für Ihre Unterlagen speichern:</p><button class="primaer" id="vertragPdf">Unterschriebenen Vertrag herunterladen (PDF)</button>` : `<p class="leise">Sie können dieses Fenster jetzt schließen.</p>`}
       <button id="karte">Rückgabe-Karte trotzdem anzeigen</button>
     </div>`);
     document.getElementById("karte").onclick = () => karteZeigen(k, true);
+    if (VERTRAG.length) vertragKnopf(VERTRAG[0].def, VERTRAG[0].x);
   }
 
   // ---------- Probelauf (nur Vorschau) ----------
@@ -536,7 +685,9 @@
       ${k.brief ? `<button id="briefsp">Datei speichern</button>` : ""}
       <button id="mail">Per E-Mail senden</button>
       <button id="kopie">Rückgabe als Text kopieren</button>
+      ${VERTRAG.length ? `<button class="primaer" id="vertragPdf">Unterschriebenen Vertrag herunterladen (PDF)</button>` : ""}
     </div>`);
+    if (VERTRAG.length) vertragKnopf(VERTRAG[0].def, VERTRAG[0].x);
     const status = t => document.getElementById("status").textContent = t;
     const dateien = async () => {
       const blob = await new Promise(r => cv.toBlob(r, "image/png"));
