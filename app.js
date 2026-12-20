@@ -106,12 +106,12 @@
         if (ab.gruppe) { s.push({ typ: "gruppe", def, kopf, ab }); return; }
         (ab.zusatz || []).forEach(f => s.push({ typ: f.typ, def, kopf, feld: f }));
         if (!ab.items.length) return;
-        // Birgit (20.12.2026): Bögen mit mehr als 20 Fragen als Liste untereinander (wie PsyDix), je Seite höchstens 15 Fragen
+        // Birgit (20.12.2026): Bögen mit mehr als 20 Fragen als eine scrollbare Liste (wie PsyDix), der nächste Bogen auf der nächsten Seite
         const lang = alleItems(def).filter(it => typOf(it) === "skala").length > 20;
         if (def.darstellung === "block" || (lang && def.darstellung !== "immer_einzeln")) {
           let gruppe = [];
           const fertig = () => { if (gruppe.length) { s.push({ typ: "block", def, kopf, ab: Object.assign({}, ab, { items: gruppe }) }); gruppe = []; } };
-          ab.items.forEach(it => { if (typOf(it) === "skala") { gruppe.push(it); if (gruppe.length >= 15) fertig(); } else { fertig(); s.push({ typ: "item", def, kopf, ab, item: it }); } });
+          ab.items.forEach(it => { if (typOf(it) === "skala") gruppe.push(it); else { fertig(); s.push({ typ: "item", def, kopf, ab, item: it }); } });
           fertig();
         } else ab.items.forEach(it => s.push({ typ: "item", def, kopf, ab, item: it }));
       });
@@ -136,7 +136,7 @@
       try {
         // Vorschau auch für mehrere Bögen (Testbatterie): #vorschau=phq9,gad7
         TESTS = await Promise.all(String(L.id).split(",").filter(Boolean).map(async id => {
-          const r = await fetch(API + "test/" + encodeURIComponent(id), { cache: "no-store" });
+          const r = await fetch(API + "test/" + encodeURIComponent(id) + "?bilder=1", { cache: "no-store" });
           if (!r.ok) throw new Error();
           const def = await r.json(); def._key = def.id + "-" + def.version; return def;
         }));
@@ -159,7 +159,9 @@
     const nVertrag = TESTS.filter(d => d.art === "vertrag").length;
     const minuten = Math.max(2, Math.round(nItems * CFG.sekundenProItem / 60)) + nVertrag * 10;
     const letzte = speicher.get(KEY + ".letzte");
-    const laufend = ZUSTAND && ZUSTAND.pos > 0;
+    // laufend auch, wenn auf der ersten Seite schon etwas angeklickt ist (lange Listen liegen oft auf Seite 1)
+    const hatAntworten = z => z && [z.a, z.x].some(o => Object.values(o || {}).some(t => Object.keys(t || {}).length));
+    const laufend = ZUSTAND && (ZUSTAND.pos > 0 || hatAntworten(ZUSTAND));
     const speicherOk = speicher.set("fb.test", 1); speicher.del("fb.test");
     zeige(`<div class="karte">
       ${VORSCHAU ? `<div class="hinweis">Vorschau: So sieht die Patientin den Fragebogen. Am Ende wird ein Probelauf ausgewertet, es wird nichts verschickt.</div>` : ""}
@@ -180,6 +182,7 @@
     </div>`);
     if (laufend) document.getElementById("weiter").onclick = () => schritt(ZUSTAND.pos);
     document.getElementById("neu").onclick = () => {
+      if (laufend && !confirm("Wirklich von vorne beginnen? Ihre bisherigen Antworten werden gelöscht.")) return;
       ZUSTAND = { b: lokalISO(new Date()), pos: 0, a: {}, x: {} }; sichern(); schritt(0);
     };
     if (letzte) document.getElementById("letzte").onclick = () => letzte.gesendet ? gesendetZeigen(letzte) : karteZeigen(letzte, true);
@@ -209,6 +212,12 @@
     const text = n > 1 ? `Fragen ${von}–${bis} von ${eigGes}` : `Frage ${von} von ${eigGes}`;
     return `<div class="zaehler-kopf">${text}${defs.size > 1 ? ` <span>· insgesamt ${vorAlle + n} von ${alleGes}</span>` : ""}</div>`;
   }
+  // Bilder zu einem Abschnitt (z. B. DISK): Bild und Bildtext über den Fragen
+  function bildHTML(s) {
+    const ab = s.ab || {}, src = ab.bild && s.def.bilder && s.def.bilder[ab.bild];
+    if (!src || !String(src).startsWith("data:image/")) return "";
+    return `<figure class="bogen-bild"><img src="${src}" alt="${esc(ab.titel || "Bild")}">${ab.zitat ? `<figcaption>${esc(ab.zitat)}</figcaption>` : ""}</figure>`;
+  }
   function kopfHTML(i, s) {
     const pct = Math.round(i / SCHRITTE.length * 100);
     return `<div class="kopf"><button id="zurueck" aria-label="Zurück">← Zurück</button><span>${esc(s.kopf || s.def.kurztitel || "")}</span><span>gespeichert</span></div>
@@ -217,7 +226,7 @@
   function vorschauLeiste(i) {
     // Ansicht der Therapeutin: frei vor- und zurückspringen, auch auf Seiten, die sonst erst nach gültigen Angaben kommen
     return `<div class="vorschau-leiste"><button id="vz">‹</button><select id="vsel">${SCHRITTE.map((x, k) =>
-      `<option value="${k}" ${k === i ? "selected" : ""}>${k + 1}. ${esc((x.def.kurztitel || "") + " – " + (x.typ === "intro" ? "Einleitung" : x.typ === "gruppe" ? (x.ab.titel || "Angaben") : (x.item ? x.item.text : x.feld ? (x.feld.frage || x.feld.id) : x.typ)).slice(0, 70))}</option>`).join("")}</select><button id="vw">›</button></div>`;
+      `<option value="${k}" ${k === i ? "selected" : ""}>${k + 1}. ${esc((x.def.kurztitel || "") + " – " + (x.typ === "intro" ? "Einleitung" : x.typ === "gruppe" ? (x.ab.titel || "Angaben") : (x.item ? x.item.text : x.feld ? (x.feld.frage || x.feld.id) : x.typ === "block" ? ((x.ab.titel ? x.ab.titel + ": " : "") + x.ab.items[0].text) : x.typ)).slice(0, 70))}</option>`).join("")}</select><button id="vw">›</button></div>`;
   }
 
   function sichtbar(s) {
@@ -238,7 +247,7 @@
     const weiter = () => schritt(i + 1);
     let html = `<div class="karte">${kopfHTML(i, s)}`;
     if (s.typ === "intro") {
-      html += `${s.titel ? `<h2>${esc(s.titel)}</h2>` : ""}${absaetze(s.text)}<button class="primaer" id="w">Weiter</button>`;
+      html += `${s.titel ? `<h2>${esc(s.titel)}</h2>` : ""}${absaetze(s.text)}${bildHTML(s)}<button class="primaer" id="w">Weiter</button>`;
     } else if (s.typ === "gruppe") {
       html += gruppeHTML(s);
     } else if (s.typ === "text") {
@@ -280,16 +289,26 @@
       const kurzform = sk => sk.labels.length >= 4 && sk.labels.some(l => l.length > 14);
       const skalen = [...new Set(s.ab.items.map(it => it.skala))].map(id => s.def.skalen[id]).filter(kurzform);
       const nummer = (sk, k) => String(sk.werte && sk.werte[k] !== undefined ? sk.werte[k] : k);
-      html += `${s.ab.anweisung ? `<p class="anweisung">${esc(s.ab.anweisung)}</p>` : ""}` +
-        skalen.map(sk => `<div class="legende">${sk.labels.map((l, k) => `<span><b>${esc(nummer(sk, k))}</b> ${esc(l)}</span>`).join("")}</div>`).join("") +
-        s.ab.items.map(it => {
+      // Birgit (20.12.2026): wie PsyDix – links die Fragen untereinander, rechts die Zahlen, die Bedeutung als mitlaufende Kopfzeile
+      const tabelle = skalen.length === 1 && s.ab.items.every(it => s.def.skalen[it.skala] === skalen[0]);
+      const kopfzeile = tabelle ? `<div class="zahlen-kopf"><div class="zk-leer">Frage</div><div class="zk-spalten">${skalen[0].labels.map((l, k) =>
+        `<div><b>${esc(nummer(skalen[0], k))}</b><span>${esc(l)}</span></div>`).join("")}</div></div>` : "";
+      html += bildHTML(s) + `${s.ab.anweisung ? `<p class="anweisung">${esc(s.ab.anweisung)}</p>` : ""}` +
+        (tabelle ? kopfzeile : skalen.map(sk => `<div class="legende">${sk.labels.map((l, k) => `<span><b>${esc(nummer(sk, k))}</b> ${esc(l)}</span>`).join("")}</div>`).join("")) +
+        `<div class="${tabelle ? "zahlen-tabelle" : ""}">` + s.ab.items.map(it => {
         const sk = s.def.skalen[it.skala]; const v = antwort(s.def, it.id); const kf = kurzform(sk);
-        return `<div class="block-item${v !== undefined ? " erledigt" : ""}"><p class="frage">${esc(it.text)}</p>${it.hinweis ? `<p class="leise">${esc(it.hinweis)}</p>` : ""}<div class="skala-reihe${kf ? " zahlen" : ""}">` +
-          sk.labels.map((lab, k) => `<button class="${v === k ? "option gewaehlt" : "option"}" data-i="${esc(it.id)}" data-k="${k}" title="${esc(lab)}" aria-label="${esc(lab)}">${kf ? `<b>${esc(nummer(sk, k))}</b><span class="lab">${esc(lab)}</span>` : esc(lab)}</button>`).join("") + `</div></div>`;
-      }).join("") + `<div id="fehl" class="fehler"></div><button class="primaer" id="w">Weiter</button>`;
+        const nr = alleItems(s.def).indexOf(it) + 1;   // laufende Nummer im Bogen, z. B. »15.«
+        return `<div class="block-item${v !== undefined ? " erledigt" : ""}"><p class="frage"><span class="nr">${nr}.</span> ${esc(it.text)}</p>${it.hinweis ? `<p class="leise">${esc(it.hinweis)}</p>` : ""}<div class="skala-reihe${kf ? " zahlen" : ""}">` +
+          sk.labels.map((lab, k) => `<button class="${v === k ? "option gewaehlt" : "option"}" data-i="${esc(it.id)}" data-k="${k}" title="${esc(lab)}" aria-label="${esc(lab)}">${kf ? `<b>${esc(nummer(sk, k))}</b>${tabelle ? "" : `<span class="lab">${esc(lab)}</span>`}` : esc(lab)}</button>`).join("") + `</div></div>`;
+      }).join("") + `</div><div id="fehl" class="fehler"></div><button class="primaer" id="w">Weiter</button>`;
     }
     html += `</div>`;
     zeige(html);
+    document.body.classList.toggle("breit", !!app.querySelector(".zahlen-tabelle"));   // Tabellen-Seiten breiter
+    if (s.typ === "block") {   // beim Wiederöffnen: zur ersten noch offenen Frage springen (alles ist schon gespeichert)
+      const items = [...app.querySelectorAll(".block-item")], offen = items.find(x => !x.classList.contains("erledigt"));
+      if (offen && offen !== items[0]) setTimeout(() => offen.scrollIntoView({ block: "center" }), 60);
+    }
     const bal = app.querySelector(".balken > div"); if (bal) bal.style.width = bal.dataset.pct + "%";
     if (VORSCHAU) {
       const vz = app.querySelector("#vz"), vw = app.querySelector("#vw"), vsel = app.querySelector("#vsel");
