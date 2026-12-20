@@ -49,6 +49,61 @@
     set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } },
     del(k) { try { localStorage.removeItem(k); } catch (e) { } }
   };
+  // ---------- Zwischenstand verschlüsselt auf dem Gerät (Birgit, 20.12.2026) ----------
+  // Der Schlüssel wird aus dem geheimen Teil des Links abgeleitet (er liegt nur im Link, nie im Speicher des Geräts).
+  // Wer das Gerät ohne den Link in die Hände bekommt, sieht nur Zeichensalat. Der Zwischenstand verfällt automatisch
+  // TAGE_ZWISCHENSTAND Tage nach der letzten Änderung, spätestens mit dem Ablauf des Links.
+  const TAGE_ZWISCHENSTAND = 14;
+  let TRESOR = null, SCHREIBKETTE = Promise.resolve(), LETZTE = null;
+  async function tresorSchluessel(l) {
+    const roh = concat(te.encode("fb-zwischenstand-v1"), l.linkId, ...l.tests.map(t => concat(te.encode(t.id), t.key)));
+    return crypto.subtle.importKey("raw", await sha256(roh), "AES-GCM", false, ["encrypt", "decrypt"]);
+  }
+  function verfallsZeit() {
+    let bis = Date.now() + TAGE_ZWISCHENSTAND * 86400000;
+    if (L && L.ablauf) bis = Math.min(bis, L.ablauf.getTime() + 86400000);
+    return bis;
+  }
+  async function tresorLesen(k) {
+    const roh = speicher.get(k);
+    if (!roh) return null;
+    if (roh.v === 2 && roh.iv && roh.c) {
+      if (Date.now() > roh.bis) { speicher.del(k); return null; }
+      if (!TRESOR) return null;
+      try {
+        const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv: b64u.dec(roh.iv), additionalData: te.encode(k) }, TRESOR, b64u.dec(roh.c));
+        return JSON.parse(td.decode(new Uint8Array(pt)));
+      } catch (e) { return null; }
+    }
+    // Älterer, noch unverschlüsselter Zwischenstand: weiter lesbar, wird beim nächsten Speichern verschlüsselt
+    return roh;
+  }
+  async function tresorSchreiben(k, wert) {
+    if (!TRESOR) return speicher.set(k, wert);   // Vorschau der Therapeutin: keine Patientendaten
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const c = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: te.encode(k) }, TRESOR, te.encode(JSON.stringify(wert))));
+    return speicher.set(k, { v: 2, iv: b64u.enc(iv), c: b64u.enc(c), bis: verfallsZeit() });
+  }
+  function tresorAufraeumen() {
+    // Abgelaufene Zwischenstände aller Links entfernen; alte unverschlüsselte nach TAGE_ZWISCHENSTAND Tagen
+    try {
+      const jetzt = Date.now(), weg = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (!k || !/^fb(vorschau)?\./.test(k) || k === "fb.test") continue;
+        let o = null; try { o = JSON.parse(localStorage.getItem(k)); } catch (e) { weg.push(k); continue; }
+        if (!o) continue;
+        if (o.v === 2) { if (jetzt > o.bis) weg.push(k); continue; }
+        const start = Date.parse(o.b || "") || 0;
+        if (start && jetzt - start > TAGE_ZWISCHENSTAND * 86400000) weg.push(k);
+      }
+      weg.forEach(k => localStorage.removeItem(k));
+    } catch (e) { /* Speicher nicht verfügbar */ }
+  }
+  function zwischenstandLoeschen() {
+    speicher.del(KEY); speicher.del(KEY + ".letzte"); ZUSTAND = null; LETZTE = null;
+  }
+
   function zeige(html) { app.innerHTML = html; window.scrollTo(0, 0); }
   function meldung(titel, text) {
     zeige(`<div class="karte"><h1>${esc(titel)}</h1><p>${esc(text)}</p></div>`);
@@ -141,7 +196,7 @@
           const def = await r.json(); def._key = def.id + "-" + def.version; return def;
         }));
       } catch (e) { return meldung("Vorschau nicht möglich", "Die Testdefinition konnte nicht geladen werden."); }
-      VORSCHAU = true; SCHRITTE = schritteBauen(TESTS); KEY = "fbvorschau." + L.id; ZUSTAND = speicher.get(KEY);
+      VORSCHAU = true; SCHRITTE = schritteBauen(TESTS); KEY = "fbvorschau." + L.id; ZUSTAND = speicher.get(KEY); LETZTE = speicher.get(KEY + ".letzte");
       return startseite();
     }
     if (Date.now() > L.ablauf.getTime() + 86400000) return meldung("Link abgelaufen", "Dieser Fragebogen-Link ist nicht mehr gültig. Bitte wenden Sie sich an Ihre Therapeutin, wenn Sie ihn noch brauchen.");
@@ -150,7 +205,13 @@
     catch (e) { return meldung("Fragebogen nicht verfügbar", "Der Fragebogen konnte nicht geladen werden. Bitte prüfen Sie Ihre Internetverbindung und versuchen Sie es später noch einmal."); }
     SCHRITTE = schritteBauen(TESTS);
     KEY = "fb." + L.linkIdText + (L.probe ? ".probe" : "");
-    ZUSTAND = speicher.get(KEY);
+    tresorAufraeumen();
+    try { TRESOR = await tresorSchluessel(L); } catch (e) { TRESOR = null; }
+    ZUSTAND = await tresorLesen(KEY);
+    if (ZUSTAND && !(ZUSTAND.a && ZUSTAND.x)) ZUSTAND = null;
+    LETZTE = await tresorLesen(KEY + ".letzte");
+    if (ZUSTAND && speicher.get(KEY) && !speicher.get(KEY).v) sichern();   // alten Klartext sofort verschlüsseln
+    if (LETZTE && speicher.get(KEY + ".letzte") && !speicher.get(KEY + ".letzte").v) tresorSchreiben(KEY + ".letzte", LETZTE);
     startseite();
   }
 
@@ -158,7 +219,7 @@
     const nItems = TESTS.reduce((s, d) => s + alleItems(d).length, 0);
     const nVertrag = TESTS.filter(d => d.art === "vertrag").length;
     const minuten = Math.max(2, Math.round(nItems * CFG.sekundenProItem / 60)) + nVertrag * 10;
-    const letzte = speicher.get(KEY + ".letzte");
+    const letzte = LETZTE;
     // laufend auch, wenn auf der ersten Seite schon etwas angeklickt ist (lange Listen liegen oft auf Seite 1)
     const hatAntworten = z => z && [z.a, z.x].some(o => Object.values(o || {}).some(t => Object.keys(t || {}).length));
     const laufend = ZUSTAND && (ZUSTAND.pos > 0 || hatAntworten(ZUSTAND));
@@ -173,13 +234,21 @@
         <div>etwa ${minuten} Minuten</div>
         <div>Pausieren ist jederzeit möglich</div>
       </div>
-      ${speicherOk ? `<p class="leise">Ihre Antworten bleiben auf diesem Gerät, bis Sie fertig sind. Bitte verwenden Sie zum Weitermachen dasselbe Gerät und denselben Browser, nicht den privaten Modus.</p>`
+      ${speicherOk ? `<p class="leise">Ihre Antworten werden verschlüsselt auf diesem Gerät zwischengespeichert, bis Sie fertig sind, und nach ${TAGE_ZWISCHENSTAND} Tagen ohne Änderung automatisch gelöscht. Bitte verwenden Sie zum Weitermachen dasselbe Gerät und denselben Browser, nicht den privaten Modus.</p>`
         : `<div class="hinweis">Ihr Browser erlaubt kein Zwischenspeichern (vielleicht privater Modus). Sie können ausfüllen, aber bitte in einem Durchgang.</div>`}
       ${letzte ? `<p class="leise">Ihre letzte Abgabe war am ${esc(letzte.datumText)} (Rückgabe-Nr. ${esc(letzte.nr)}).</p>` : ""}
       ${laufend ? `<button class="primaer" id="weiter">Weitermachen</button><button id="neu">Von vorne beginnen</button>`
         : `<button class="primaer" id="neu">Beginnen</button>`}
       ${letzte ? `<button id="letzte">Letzte Rückgabe anzeigen</button>` : ""}
+      ${(laufend || letzte) && !VORSCHAU ? `<button class="leise-knopf" id="loeschen">Zwischenstand auf diesem Gerät löschen</button>` : ""}
     </div>`);
+    const lk = document.getElementById("loeschen");
+    if (lk) lk.onclick = async () => {
+      await SCHREIBKETTE;
+      if (!confirm("Alle hier gespeicherten Antworten zu diesem Fragebogen von diesem Gerät löschen? Bereits abgeschickte Antworten sind davon nicht betroffen.")) return;
+      zwischenstandLoeschen();
+      meldung("Gelöscht", "Ihr Zwischenstand wurde von diesem Gerät gelöscht. Wenn Sie den Fragebogen noch ausfüllen möchten, öffnen Sie den Link einfach erneut.");
+    };
     if (laufend) document.getElementById("weiter").onclick = () => schritt(ZUSTAND.pos);
     document.getElementById("neu").onclick = () => {
       if (laufend && !confirm("Wirklich von vorne beginnen? Ihre bisherigen Antworten werden gelöscht.")) return;
@@ -188,7 +257,11 @@
     if (letzte) document.getElementById("letzte").onclick = () => letzte.gesendet ? gesendetZeigen(letzte) : karteZeigen(letzte, true);
   }
 
-  function sichern() { speicher.set(KEY, ZUSTAND); }
+  function sichern() {
+    if (!ZUSTAND) return;
+    const k = KEY, wert = JSON.parse(JSON.stringify(ZUSTAND));
+    SCHREIBKETTE = SCHREIBKETTE.then(() => tresorSchreiben(k, wert)).catch(() => false);
+  }
   function antwort(def, id) { return (ZUSTAND.a[def._key] || {})[id]; }
   function setzeAntwort(def, id, v) { (ZUSTAND.a[def._key] = ZUSTAND.a[def._key] || {})[id] = v; sichern(); }
   function zusatz(def, id) { return (ZUSTAND.x[def._key] || {})[id]; }
@@ -623,7 +696,8 @@
     const letzte = { nr, datumText: datumText(ende), fragen, beantwortet, teile: datei ? [] : teile, brief: datei ? text : null };
     zeige(`<div class="karte"><p class="leise">Ihre Antworten werden verschlüsselt gesendet …</p></div>`);
     letzte.gesendet = await absenden(text);
-    speicher.set(KEY + ".letzte", letzte);
+    await SCHREIBKETTE; LETZTE = letzte;
+    await tresorSchreiben(KEY + ".letzte", letzte);
     speicher.del(KEY); ZUSTAND = null;
     if (letzte.gesendet) gesendetZeigen(letzte); else karteZeigen(letzte, false);
   }
@@ -674,7 +748,7 @@
       r = await antwortR.json();
       if (!antwortR.ok) throw new Error(r.detail || "Fehler");
     } catch (e) { return meldung("Probelauf nicht möglich", String(e.message || e)); }
-    speicher.del(KEY); ZUSTAND = null;
+    await SCHREIBKETTE; speicher.del(KEY); ZUSTAND = null;
     const a = r.auswertung;
     zeige(`<div class="karte"><div class="hinweis">Probelauf – nichts wurde verschickt.</div>
       <h1>Auswertung des Probelaufs</h1>
