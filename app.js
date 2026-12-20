@@ -386,7 +386,7 @@
       const tabelle = skalen.length === 1 && s.ab.items.every(it => s.def.skalen[it.skala] === skalen[0]);
       const kopfzeile = tabelle ? `<div class="zahlen-kopf"><div class="zk-leer">Frage</div><div class="zk-spalten">${skalen[0].labels.map((l, k) =>
         `<div><b>${esc(nummer(skalen[0], k))}</b><span>${esc(l)}</span></div>`).join("")}</div></div>` : "";
-      html += bildHTML(s) + `${s.ab.anweisung ? `<p class="anweisung">${esc(s.ab.anweisung)}</p>` : ""}` +
+      html += bildHTML(s) + `${s.ab.anweisung ? `<p class="anweisung">${esc(s.ab.anweisung)}</p>` : ""}${s.def.hinweis_uebersetzung ? `<p class="uebersetzt">übersetzt</p>` : ""}` +
         (tabelle ? kopfzeile : skalen.map(sk => `<div class="legende">${sk.labels.map((l, k) => `<span><b>${esc(nummer(sk, k))}</b> ${esc(l)}</span>`).join("")}</div>`).join("")) +
         `<div class="${tabelle ? "zahlen-tabelle" : ""}">` + s.ab.items.map(it => {
         const sk = s.def.skalen[it.skala]; const v = antwort(s.def, it.id); const kf = kurzform(sk);
