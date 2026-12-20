@@ -60,7 +60,9 @@
     if (hash.startsWith("#r1.")) return { modus: "rueckgabe" };
     if (hash.startsWith("#vorschau=")) return { modus: "vorschau", id: decodeURIComponent(hash.slice(10)) };
     if (!hash.startsWith("#f1.")) return null;
-    const b = b64u.dec(hash.slice(4)); let o = 0;
+    let roh = hash.slice(4), probe = false;
+    if (roh.endsWith("~p")) { probe = true; roh = roh.slice(0, -2); }
+    const b = b64u.dec(roh); let o = 0;
     if (b[o++] !== 1) return null;
     const linkId = b.slice(o, o + 12); o += 12;
     const ablaufTage = (b[o] << 8) | b[o + 1]; o += 2;
@@ -71,7 +73,7 @@
       const key = b.slice(o, o + 16); o += 16; tests.push({ id, key });
     }
     if (o !== b.length || pub[0] !== 4) return null;
-    return { modus: "formular", linkId, linkIdText: b64u.enc(linkId), ablauf: new Date(EPOCH + ablaufTage * 86400000), pub, tests };
+    return { modus: "formular", linkId, linkIdText: b64u.enc(linkId), ablauf: new Date(EPOCH + ablaufTage * 86400000), pub, tests, probe };
   }
 
   async function testLaden(t) {
@@ -141,7 +143,7 @@
     try { TESTS = await Promise.all(L.tests.map(testLaden)); }
     catch (e) { return meldung("Fragebogen nicht verfügbar", "Der Fragebogen konnte nicht geladen werden. Bitte prüfen Sie Ihre Internetverbindung und versuchen Sie es später noch einmal."); }
     SCHRITTE = schritteBauen(TESTS);
-    KEY = "fb." + L.linkIdText;
+    KEY = "fb." + L.linkIdText + (L.probe ? ".probe" : "");
     ZUSTAND = speicher.get(KEY);
     startseite();
   }
@@ -154,6 +156,7 @@
     const speicherOk = speicher.set("fb.test", 1); speicher.del("fb.test");
     zeige(`<div class="karte">
       ${VORSCHAU ? `<div class="hinweis">Vorschau: So sieht die Patientin den Fragebogen. Am Ende wird ein Probelauf ausgewertet, es wird nichts verschickt.</div>` : ""}
+      ${L && L.probe ? `<div class="hinweis">Probeausfüllen durch die Praxis: Diese Antworten landen im Ordner Testpatientin, nicht in der Akte.</div>` : ""}
       <p class="leise">Fragebogen für Sie</p>
       <h1>Willkommen. Danke, dass Sie sich die Zeit nehmen.</h1>
       <div class="kasten">
@@ -166,13 +169,13 @@
       ${letzte ? `<p class="leise">Ihre letzte Abgabe war am ${esc(letzte.datumText)} (Rückgabe-Nr. ${esc(letzte.nr)}).</p>` : ""}
       ${laufend ? `<button class="primaer" id="weiter">Weitermachen</button><button id="neu">Von vorne beginnen</button>`
         : `<button class="primaer" id="neu">Beginnen</button>`}
-      ${letzte ? `<button id="letzte">Letzte Rückgabe-Karte erneut anzeigen</button>` : ""}
+      ${letzte ? `<button id="letzte">Letzte Rückgabe anzeigen</button>` : ""}
     </div>`);
     if (laufend) document.getElementById("weiter").onclick = () => schritt(ZUSTAND.pos);
     document.getElementById("neu").onclick = () => {
       ZUSTAND = { b: lokalISO(new Date()), pos: 0, a: {}, x: {} }; sichern(); schritt(0);
     };
-    if (letzte) document.getElementById("letzte").onclick = () => karteZeigen(letzte, true);
+    if (letzte) document.getElementById("letzte").onclick = () => letzte.gesendet ? gesendetZeigen(letzte) : karteZeigen(letzte, true);
   }
 
   function sichern() { speicher.set(KEY, ZUSTAND); }
@@ -208,6 +211,7 @@
       const it = s.item, t = typOf(it);
       html += `${s.ab.anweisung ? `<p class="anweisung">${esc(s.ab.anweisung)}</p>` : ""}<p class="frage">${esc(it.text)}</p>`;
       if (t === "skala") {
+        if (it.hinweis) html += `<p class="leise">${esc(it.hinweis)}</p>`;
         const sk = s.def.skalen[it.skala]; const v = antwort(s.def, it.id);
         html += sk.labels.map((lab, k) => `<button class="option${v === k ? " gewaehlt" : ""}" data-k="${k}">${esc(lab)}</button>`).join("");
       } else if (t === "mehrfach") {
@@ -229,7 +233,7 @@
     } else if (s.typ === "block") {
       html += `${s.ab.anweisung ? `<p class="anweisung">${esc(s.ab.anweisung)}</p>` : ""}` + s.ab.items.map(it => {
         const sk = s.def.skalen[it.skala]; const v = antwort(s.def, it.id);
-        return `<div class="block-item"><p class="frage">${esc(it.text)}</p><div class="skala-reihe">` +
+        return `<div class="block-item"><p class="frage">${esc(it.text)}</p>${it.hinweis ? `<p class="leise">${esc(it.hinweis)}</p>` : ""}<div class="skala-reihe">` +
           sk.labels.map((lab, k) => `<button class="${v === k ? "option gewaehlt" : "option"}" data-i="${esc(it.id)}" data-k="${k}">${esc(lab)}</button>`).join("") + `</div></div>`;
       }).join("") + `<div id="fehl" class="fehler"></div><button class="primaer" id="w">Weiter</button>`;
     }
@@ -279,7 +283,7 @@
         const k = Number(b.dataset.k);
         if (s.typ === "auswahl") setzeZusatz(s.def, s.feld.id, k); else setzeAntwort(s.def, s.item.id, k);
         app.querySelectorAll("button.option").forEach(x => x.classList.remove("gewaehlt"));
-        b.classList.add("gewaehlt"); setTimeout(weiter, 220);
+        b.classList.add("gewaehlt"); setTimeout(() => s.typ === "item" ? hilfeOderWeiter(s.def, [s.item.id], weiter) : weiter(), 220);
       });
     }
     if (s.typ === "block") {
@@ -291,9 +295,27 @@
       w.onclick = () => {
         const offen = s.ab.items.filter(it => antwort(s.def, it.id) === undefined).length;
         if (offen) { document.getElementById("fehl").textContent = offen === 1 ? "Eine Frage ist noch offen." : `${offen} Fragen sind noch offen.`; return; }
-        weiter();
+        hilfeOderWeiter(s.def, s.ab.items.map(it => it.id), weiter);
       };
     }
+  }
+
+  // Sofort-Hilfe (z. B. PHQ-9 Item 9): einmal pro Ausfüllen Hilfenummern zeigen, dann normal weiter
+  function hilfeOderWeiter(def, ids, weiter) {
+    const h = def.sofort_hilfe;
+    if (!h) return weiter();
+    const treffer = ids.some(id => {
+      if (!(h.items || []).includes(id)) return false;
+      const it = alleItems(def).find(x => x.id === id), k = antwort(def, id);
+      return k !== undefined && def.skalen[it.skala].werte[k] >= (h.ab || 1);
+    });
+    if (!treffer || (ZUSTAND.hilfe || {})[def._key]) return weiter();
+    (ZUSTAND.hilfe = ZUSTAND.hilfe || {})[def._key] = 1; sichern();
+    zeige(`<div class="karte"><h1>${esc(h.titel || "Sie sind nicht allein")}</h1>
+      ${(h.text || "").split("\n").map(z => `<p>${esc(z)}</p>`).join("")}
+      ${(h.nummern || []).length ? `<div class="kasten">${h.nummern.map(n => `<div><b>${esc(n[0])}</b>: <a href="tel:${esc(String(n[1]).replace(/[^0-9+]/g, ""))}">${esc(n[1])}</a></div>`).join("")}</div>` : ""}
+      <button class="primaer" id="w">Weiter mit dem Fragebogen</button></div>`);
+    document.getElementById("w").onclick = weiter;
   }
 
   function offeneSchritte() {
@@ -317,8 +339,8 @@
       return;
     }
     zeige(`<div class="karte"><h1>Alle Fragen beantwortet</h1>
-      <p>Wenn Sie fertig sind, wird jetzt Ihre verschlüsselte Rückgabe-Karte erstellt. Danach können Sie nichts mehr ändern.</p>
-      <button class="primaer" id="fertig">Fertigstellen</button><button id="pruef">Noch einmal durchsehen</button></div>`);
+      <p>Wenn Sie fertig sind, werden Ihre Antworten jetzt auf diesem Gerät verschlüsselt und an Ihre Therapeutin gesendet. Danach können Sie nichts mehr ändern.</p>
+      <button class="primaer" id="fertig">Absenden</button><button id="pruef">Noch einmal durchsehen</button></div>`);
     document.getElementById("pruef").onclick = () => schritt(0);
     document.getElementById("fertig").onclick = fertigstellen;
   }
@@ -354,7 +376,7 @@
   }
 
   async function fertigstellen() {
-    zeige(`<div class="karte"><p class="leise">Ihre Rückgabe-Karte wird erstellt …</p></div>`);
+    zeige(`<div class="karte"><p class="leise">Ihre Antworten werden verschlüsselt …</p></div>`);
     const ende = new Date();
     const t = {}; let fragen = 0, beantwortet = 0;
     TESTS.forEach(def => {
@@ -367,6 +389,7 @@
     });
     if (VORSCHAU) return probelauf(t, ende);
     const nutzdaten = { v: 1, l: L.linkIdText, b: ZUSTAND.b, e: lokalISO(ende), t };
+    if (L.probe) nutzdaten.p = 1;
     const umschlag = await verschluesseln(L.pub, await komprimieren(te.encode(JSON.stringify(nutzdaten))));
     const text = b64u.enc(umschlag);
     const nr = rueckgabeNr(await sha256(umschlag));
@@ -379,9 +402,45 @@
     }
     const datei = teile.length > CFG.qrMaxTeile;
     const letzte = { nr, datumText: datumText(ende), fragen, beantwortet, teile: datei ? [] : teile, brief: datei ? text : null };
+    zeige(`<div class="karte"><p class="leise">Ihre Antworten werden verschlüsselt gesendet …</p></div>`);
+    letzte.gesendet = await absenden(text);
     speicher.set(KEY + ".letzte", letzte);
     speicher.del(KEY); ZUSTAND = null;
-    karteZeigen(letzte, false);
+    if (letzte.gesendet) gesendetZeigen(letzte); else karteZeigen(letzte, false);
+  }
+
+  // ---------- Automatischer Rückweg (verschlüsselter Briefkasten der Praxis) ----------
+  async function briefkastenAdresse() {
+    try {
+      const r = await fetch("rueckgabe.json", { cache: "no-store" });
+      if (!r.ok) return "";
+      const u = ((await r.json()).url || "").trim();
+      return /^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(u) ? u : "";
+    } catch (e) { return ""; }
+  }
+  async function absenden(text) {
+    const url = await briefkastenAdresse();
+    if (!url) return false;
+    for (let versuch = 0; versuch < 3; versuch++) {
+      try {
+        const r = await fetch(url, { method: "POST", body: text, headers: { "Content-Type": "text/plain;charset=utf-8" }, redirect: "follow" });
+        const j = await r.json();
+        if (j && j.ok) return true;
+        if (j && j.voll) return false;
+      } catch (e) { /* kurz warten und erneut versuchen */ }
+      await new Promise(res => setTimeout(res, 1500 * (versuch + 1)));
+    }
+    return false;
+  }
+  function gesendetZeigen(k) {
+    zeige(`<div class="karte mitte">
+      <h1>Geschafft, danke!</h1>
+      <p>Ihre Antworten sind verschlüsselt bei Ihrer Therapeutin angekommen. Sie müssen nichts weiter tun.</p>
+      <div class="kasten"><div>Rückgabe-Nr. <b>${esc(k.nr)}</b></div><div>ausgefüllt am ${esc(k.datumText)}</div></div>
+      <p class="leise">Sie können dieses Fenster jetzt schließen.</p>
+      <button id="karte">Rückgabe-Karte trotzdem anzeigen</button>
+    </div>`);
+    document.getElementById("karte").onclick = () => karteZeigen(k, true);
   }
 
   // ---------- Probelauf (nur Vorschau) ----------
