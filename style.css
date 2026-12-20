@@ -81,3 +81,27 @@ label.zustimmung input { width: 22px; height: 22px; flex: none; margin-top: 2px;
 .skala-reihe.zahlen button .lab { display: none; }
 @media (min-width: 760px) { .skala-reihe.zahlen button .lab { display: block; font-size: .7rem; font-weight: 400; margin-top: 2px; } }
 .skala-reihe.zahlen button { text-align: center; }
+/* PsyDix-Tabelle: Fragen links, Zahlen rechts, Bedeutung als mitlaufende Kopfzeile */
+.zahlen-kopf { position: sticky; top: 0; z-index: 3; display: flex; align-items: flex-end; gap: 8px; background: #f4fafa; border-bottom: 2px solid #2f6f73; padding: 6px 0 4px; margin: 4px 0 0; }
+.zk-leer { flex: 1; font-size: .74rem; color: #4d5b61; line-height: 1.3; }
+.zk-spalten, .zahlen-tabelle .skala-reihe { display: grid; grid-auto-flow: column; grid-auto-columns: 40px; gap: 4px; }
+.zk-spalten div { text-align: center; font-size: .6rem; line-height: 1.15; color: #4d5b61; hyphens: auto; overflow-wrap: anywhere; }
+.zk-spalten b { display: block; font-size: .9rem; color: #2f6f73; }
+.zahlen-tabelle .block-item { display: flex; align-items: center; gap: 8px; padding: 8px 0; }
+.zahlen-tabelle .block-item .frage { flex: 1; margin: 0; font-size: .92rem; }
+.zahlen-tabelle .skala-reihe { margin: 0; }
+.zahlen-tabelle .skala-reihe button { padding: 8px 0; min-height: 38px; font-size: .95rem; }
+@media (min-width: 700px) { .zk-spalten, .zahlen-tabelle .skala-reihe { grid-auto-columns: 58px; } .zk-spalten div { font-size: .66rem; } }
+.block-item .frage .nr { display: inline-block; min-width: 2.1em; color: #2f6f73; font-weight: 700; }
+body.breit main { max-width: 900px; }
+body.breit .zahlen-tabelle .block-item .frage { font-size: .98rem; }
+.zk-leer { font-weight: 600; }
+@media (max-width: 560px) {
+  .zahlen-tabelle .block-item { flex-wrap: wrap; }
+  .zahlen-tabelle .block-item .frage { flex: 1 1 100%; }
+  .zahlen-tabelle .skala-reihe { margin-left: auto; }
+  .zk-spalten, .zahlen-tabelle .skala-reihe { grid-auto-columns: 44px; }
+}
+.bogen-bild { margin: 6px 0 12px; text-align: center; }
+.bogen-bild img { max-width: 100%; max-height: 46vh; border-radius: 12px; border: 1px solid var(--linie); background: #fff; }
+.bogen-bild figcaption { font-size: .95rem; line-height: 1.45; color: #1f2d33; margin-top: 8px; text-align: left; font-style: italic; }
