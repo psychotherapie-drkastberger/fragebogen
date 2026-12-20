@@ -106,10 +106,12 @@
         if (ab.gruppe) { s.push({ typ: "gruppe", def, kopf, ab }); return; }
         (ab.zusatz || []).forEach(f => s.push({ typ: f.typ, def, kopf, feld: f }));
         if (!ab.items.length) return;
-        if (def.darstellung === "block") {
+        // Birgit (20.12.2026): Bögen mit mehr als 20 Fragen als Liste untereinander (wie PsyDix), je Seite höchstens 15 Fragen
+        const lang = alleItems(def).filter(it => typOf(it) === "skala").length > 20;
+        if (def.darstellung === "block" || (lang && def.darstellung !== "immer_einzeln")) {
           let gruppe = [];
           const fertig = () => { if (gruppe.length) { s.push({ typ: "block", def, kopf, ab: Object.assign({}, ab, { items: gruppe }) }); gruppe = []; } };
-          ab.items.forEach(it => { if (typOf(it) === "skala") gruppe.push(it); else { fertig(); s.push({ typ: "item", def, kopf, ab, item: it }); } });
+          ab.items.forEach(it => { if (typOf(it) === "skala") { gruppe.push(it); if (gruppe.length >= 15) fertig(); } else { fertig(); s.push({ typ: "item", def, kopf, ab, item: it }); } });
           fertig();
         } else ab.items.forEach(it => s.push({ typ: "item", def, kopf, ab, item: it }));
       });
@@ -132,9 +134,12 @@
     if (L.modus === "rueckgabe") return meldung("Verschlüsselte Rückgabe", "Diese Rückgabe ist verschlüsselt und kann nur von Ihrer Therapeutin geöffnet werden. Hier ist nichts weiter zu tun.");
     if (L.modus === "vorschau") {
       try {
-        const r = await fetch(API + "test/" + encodeURIComponent(L.id), { cache: "no-store" });
-        if (!r.ok) throw new Error();
-        const def = await r.json(); def._key = def.id + "-" + def.version; TESTS = [def];
+        // Vorschau auch für mehrere Bögen (Testbatterie): #vorschau=phq9,gad7
+        TESTS = await Promise.all(String(L.id).split(",").filter(Boolean).map(async id => {
+          const r = await fetch(API + "test/" + encodeURIComponent(id), { cache: "no-store" });
+          if (!r.ok) throw new Error();
+          const def = await r.json(); def._key = def.id + "-" + def.version; return def;
+        }));
       } catch (e) { return meldung("Vorschau nicht möglich", "Die Testdefinition konnte nicht geladen werden."); }
       VORSCHAU = true; SCHRITTE = schritteBauen(TESTS); KEY = "fbvorschau." + L.id; ZUSTAND = speicher.get(KEY);
       return startseite();
@@ -188,13 +193,21 @@
 
   const IST_FRAGE = t => t === "item" || t === "block" || t === "gruppe" || t === "text" || t === "auswahl";
   function zaehler(i, s) {
-    // »Frage 3 von 10« im aktuellen Fragebogen, bei mehreren Bögen zusätzlich die Gesamtzahl (Birgit, 20.12.2026)
-    const alle = SCHRITTE.map((x, k) => [x, k]).filter(([x]) => IST_FRAGE(x.typ));
-    const eig = alle.filter(([x]) => x.def === s.def);
-    const nr = eig.findIndex(([, k]) => k === i) + 1, ges = alle.findIndex(([, k]) => k === i) + 1;
-    if (!nr) return "";
-    const mehrere = new Set(alle.map(([x]) => x.def)).size > 1;
-    return `<div class="zaehler-kopf">Frage ${nr} von ${eig.length}${mehrere ? ` <span>· insgesamt ${ges} von ${alle.length}</span>` : ""}</div>`;
+    // »Frage 3 von 10« bzw. bei Listen »Fragen 16–30 von 124« im aktuellen Bogen, bei mehreren Bögen zusätzlich insgesamt
+    const anzahl = x => x.typ === "block" ? x.ab.items.length : 1;
+    let vorEig = 0, eigGes = 0, vorAlle = 0, alleGes = 0, gefunden = false;
+    const defs = new Set();
+    SCHRITTE.forEach((x, k) => {
+      if (!IST_FRAGE(x.typ) || !sichtbar(x)) return;
+      defs.add(x.def);
+      if (k === i) gefunden = true;
+      if (!gefunden) { vorAlle += anzahl(x); if (x.def === s.def) vorEig += anzahl(x); }
+      alleGes += anzahl(x); if (x.def === s.def) eigGes += anzahl(x);
+    });
+    if (!IST_FRAGE(s.typ)) return "";
+    const n = anzahl(s), von = vorEig + 1, bis = vorEig + n;
+    const text = n > 1 ? `Fragen ${von}–${bis} von ${eigGes}` : `Frage ${von} von ${eigGes}`;
+    return `<div class="zaehler-kopf">${text}${defs.size > 1 ? ` <span>· insgesamt ${vorAlle + n} von ${alleGes}</span>` : ""}</div>`;
   }
   function kopfHTML(i, s) {
     const pct = Math.round(i / SCHRITTE.length * 100);
@@ -210,7 +223,10 @@
   function sichtbar(s) {
     if (VORSCHAU) return true;                 // in der Ansicht der Therapeutin sind alle Seiten erreichbar
     const w = s.ab && s.ab.wenn; if (!w) return true;
-    const v = zusatz(s.def, w.feld); return v !== undefined && v >= (w.ab || 1);
+    // Bedingung auf ein Zusatzfeld oder eine Antwort; mehrere Felder: »eines« (Standard) oder »alle« müssen passen
+    const felder = Array.isArray(w.feld) ? w.feld : [w.feld];
+    const passt = f => { let v = zusatz(s.def, f); if (v === undefined) v = antwort(s.def, f); return v !== undefined && v !== null && v >= (w.ab ?? 1); };
+    return w.alle ? felder.every(passt) : felder.some(passt);
   }
   function schritt(i, richtung) {
     richtung = richtung || 1;
@@ -260,10 +276,16 @@
           <button class="primaer" id="w">Weiter</button>${it.pflicht ? "" : `<button id="ueber">Überspringen</button>`}`;
       }
     } else if (s.typ === "block") {
-      html += `${s.ab.anweisung ? `<p class="anweisung">${esc(s.ab.anweisung)}</p>` : ""}` + s.ab.items.map(it => {
-        const sk = s.def.skalen[it.skala]; const v = antwort(s.def, it.id);
-        return `<div class="block-item"><p class="frage">${esc(it.text)}</p>${it.hinweis ? `<p class="leise">${esc(it.hinweis)}</p>` : ""}<div class="skala-reihe">` +
-          sk.labels.map((lab, k) => `<button class="${v === k ? "option gewaehlt" : "option"}" data-i="${esc(it.id)}" data-k="${k}">${esc(lab)}</button>`).join("") + `</div></div>`;
+      // lange Antworttexte (z. B. 6-stufige Skalen): Zahlenknöpfe mit Legende oben, wie bei PsyDix
+      const kurzform = sk => sk.labels.length >= 4 && sk.labels.some(l => l.length > 14);
+      const skalen = [...new Set(s.ab.items.map(it => it.skala))].map(id => s.def.skalen[id]).filter(kurzform);
+      const nummer = (sk, k) => String(sk.werte && sk.werte[k] !== undefined ? sk.werte[k] : k);
+      html += `${s.ab.anweisung ? `<p class="anweisung">${esc(s.ab.anweisung)}</p>` : ""}` +
+        skalen.map(sk => `<div class="legende">${sk.labels.map((l, k) => `<span><b>${esc(nummer(sk, k))}</b> ${esc(l)}</span>`).join("")}</div>`).join("") +
+        s.ab.items.map(it => {
+        const sk = s.def.skalen[it.skala]; const v = antwort(s.def, it.id); const kf = kurzform(sk);
+        return `<div class="block-item${v !== undefined ? " erledigt" : ""}"><p class="frage">${esc(it.text)}</p>${it.hinweis ? `<p class="leise">${esc(it.hinweis)}</p>` : ""}<div class="skala-reihe${kf ? " zahlen" : ""}">` +
+          sk.labels.map((lab, k) => `<button class="${v === k ? "option gewaehlt" : "option"}" data-i="${esc(it.id)}" data-k="${k}" title="${esc(lab)}" aria-label="${esc(lab)}">${kf ? `<b>${esc(nummer(sk, k))}</b><span class="lab">${esc(lab)}</span>` : esc(lab)}</button>`).join("") + `</div></div>`;
       }).join("") + `<div id="fehl" class="fehler"></div><button class="primaer" id="w">Weiter</button>`;
     }
     html += `</div>`;
@@ -327,6 +349,11 @@
         setzeAntwort(s.def, b.dataset.i, Number(b.dataset.k));
         b.parentElement.querySelectorAll("button").forEach(x => x.classList.remove("gewaehlt"));
         b.classList.add("gewaehlt"); document.getElementById("fehl").textContent = "";
+        const eintrag = b.closest(".block-item"); if (eintrag) eintrag.classList.add("erledigt");
+        // zur nächsten offenen Frage weiterrollen, damit man nur noch tippen muss
+        const naechste = [...app.querySelectorAll(".block-item")].find(x => !x.classList.contains("erledigt"));
+        if (naechste && eintrag && naechste !== eintrag) setTimeout(() => naechste.scrollIntoView({ behavior: "smooth", block: "center" }), 120);
+        else if (!naechste) setTimeout(() => w.scrollIntoView({ behavior: "smooth", block: "center" }), 120);
       });
       w.onclick = () => {
         const offen = s.ab.items.filter(it => antwort(s.def, it.id) === undefined).length;
@@ -491,6 +518,7 @@
   function offeneSchritte() {
     const offen = [];
     SCHRITTE.forEach((s, i) => {
+      if (!sichtbar(s)) return;                       // übersprungene Seiten zählen nicht als offen
       if (s.typ === "item" && typOf(s.item) === "skala" && antwort(s.def, s.item.id) === undefined) offen.push(i);
       if (s.typ === "item" && typOf(s.item) !== "skala" && s.item.pflicht && leer(zusatz(s.def, s.item.id))) offen.push(i);
       if (s.typ === "block" && s.ab.items.some(it => antwort(s.def, it.id) === undefined)) offen.push(i);
