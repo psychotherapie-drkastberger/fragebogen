@@ -105,3 +105,4 @@ body.breit .zahlen-tabelle .block-item .frage { font-size: .98rem; }
 .bogen-bild { margin: 6px 0 12px; text-align: center; }
 .bogen-bild img { max-width: 100%; max-height: 46vh; border-radius: 12px; border: 1px solid var(--linie); background: #fff; }
 .bogen-bild figcaption { font-size: .95rem; line-height: 1.45; color: #1f2d33; margin-top: 8px; text-align: left; font-style: italic; }
+button.leise-knopf { background: transparent; border: none; color: #6b7b80; font-size: .9rem; text-decoration: underline; margin-top: 14px; padding: 6px; width: auto; }
