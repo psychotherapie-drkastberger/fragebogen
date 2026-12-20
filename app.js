@@ -181,10 +181,13 @@
   let L, TESTS, SCHRITTE, ZUSTAND, KEY, VERTRAG = [];
 
   async function start() {
-    if (!window.crypto || !crypto.subtle) {
+    try { L = linkLesen(location.hash); } catch (e) { L = null; }
+    // Die Vorschau der Therapeutin braucht keine Verschlüsselung. Am Handy läuft sie über die Adresse des Praxis-PCs
+    // im WLAN (http://192.168…), wo Browser die Verschlüsselungsfunktionen sperren – deshalb erst danach prüfen.
+    const vorschau = L && L.modus === "vorschau";
+    if (!vorschau && (!window.crypto || !crypto.subtle)) {
       return meldung("Bitte anderen Browser verwenden", "Ihr Browser unterstützt die nötige Verschlüsselung nicht. Bitte öffnen Sie den Link in einem aktuellen Browser wie Safari, Chrome, Edge oder Firefox.");
     }
-    try { L = linkLesen(location.hash); } catch (e) { L = null; }
     if (!L) return meldung("Link unvollständig", "Bitte öffnen Sie den Link genau so, wie Sie ihn von Ihrer Therapeutin bekommen haben. Manchmal hilft es, ihn direkt aus der Nachricht anzutippen statt ihn zu kopieren.");
     if (L.modus === "rueckgabe") return meldung("Verschlüsselte Rückgabe", "Diese Rückgabe ist verschlüsselt und kann nur von Ihrer Therapeutin geöffnet werden. Hier ist nichts weiter zu tun.");
     if (L.modus === "vorschau") {
