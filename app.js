@@ -174,6 +174,17 @@
     return s;
   }
   function alleItems(def) { return def.abschnitte.flatMap(a => a.items); }
+  // Folgefrage nur bei bestimmter Antwort, z. B. ADP-IV: Leid-Frage nur, wenn die Aussage mit 5–7 zutrifft
+  function itemAktiv(def, it) {
+    const w = it.nur_wenn; if (!w) return true;
+    const ref = alleItems(def).find(x => x.id === w.item); if (!ref) return true;
+    const k = antwort(def, ref.id); if (k === undefined) return false;
+    const sk = def.skalen[ref.skala]; const v = sk && sk.werte ? sk.werte[k] : k;
+    return v >= (w.ab ?? 1);
+  }
+  function hauptNummer(def, it) {   // Folgefragen bekommen keine eigene Nummer
+    let n = 0; for (const x of alleItems(def)) { if (!x.nur_wenn) n++; if (x === it) return x.nur_wenn ? "" : n; } return "";
+  }
   function typOf(it) { return it.typ || "skala"; }
   function leer(v) { return v === undefined || v === null || v === "" || (Array.isArray(v) && !v.length); }
 
@@ -273,7 +284,7 @@
   const IST_FRAGE = t => t === "item" || t === "block" || t === "gruppe" || t === "text" || t === "auswahl";
   function zaehler(i, s) {
     // »Frage 3 von 10« bzw. bei Listen »Fragen 16–30 von 124« im aktuellen Bogen, bei mehreren Bögen zusätzlich insgesamt
-    const anzahl = x => x.typ === "block" ? x.ab.items.length : 1;
+    const anzahl = x => x.typ === "block" ? x.ab.items.filter(it => !it.nur_wenn).length : 1;
     let vorEig = 0, eigGes = 0, vorAlle = 0, alleGes = 0, gefunden = false;
     const defs = new Set();
     SCHRITTE.forEach((x, k) => {
@@ -373,8 +384,9 @@
         (tabelle ? kopfzeile : skalen.map(sk => `<div class="legende">${sk.labels.map((l, k) => `<span><b>${esc(nummer(sk, k))}</b> ${esc(l)}</span>`).join("")}</div>`).join("")) +
         `<div class="${tabelle ? "zahlen-tabelle" : ""}">` + s.ab.items.map(it => {
         const sk = s.def.skalen[it.skala]; const v = antwort(s.def, it.id); const kf = kurzform(sk);
-        const nr = alleItems(s.def).indexOf(it) + 1;   // laufende Nummer im Bogen, z. B. »15.«
-        return `<div class="block-item${v !== undefined ? " erledigt" : ""}"><p class="frage"><span class="nr">${nr}.</span> ${esc(it.text)}</p>${it.hinweis ? `<p class="leise">${esc(it.hinweis)}</p>` : ""}<div class="skala-reihe${kf ? " zahlen" : ""}">` +
+        const nr = hauptNummer(s.def, it);   // laufende Nummer im Bogen, z. B. »15.«; Folgefragen ohne Nummer
+        const bed = it.nur_wenn ? ` folgefrage${itemAktiv(s.def, it) ? "" : " versteckt"}` : "";
+        return `<div class="block-item${v !== undefined ? " erledigt" : ""}${bed}" data-id="${esc(it.id)}"><p class="frage">${nr !== "" ? `<span class="nr">${nr}.</span> ` : `<span class="nr">↳</span> `}${esc(it.text)}</p>${it.hinweis ? `<p class="leise">${esc(it.hinweis)}</p>` : ""}<div class="skala-reihe${kf ? " zahlen" : ""}">` +
           sk.labels.map((lab, k) => `<button class="${v === k ? "option gewaehlt" : "option"}" data-i="${esc(it.id)}" data-k="${k}" title="${esc(lab)}" aria-label="${esc(lab)}">${kf ? `<b>${esc(nummer(sk, k))}</b>${tabelle ? "" : `<span class="lab">${esc(lab)}</span>`}` : esc(lab)}</button>`).join("") + `</div></div>`;
       }).join("") + `</div><div id="fehl" class="fehler"></div><button class="primaer" id="w">Weiter</button>`;
     }
@@ -382,7 +394,7 @@
     zeige(html);
     document.body.classList.toggle("breit", !!app.querySelector(".zahlen-tabelle"));   // Tabellen-Seiten breiter
     if (s.typ === "block") {   // beim Wiederöffnen: zur ersten noch offenen Frage springen (alles ist schon gespeichert)
-      const items = [...app.querySelectorAll(".block-item")], offen = items.find(x => !x.classList.contains("erledigt"));
+      const items = [...app.querySelectorAll(".block-item:not(.versteckt)")], offen = items.find(x => !x.classList.contains("erledigt"));
       if (offen && offen !== items[0]) setTimeout(() => offen.scrollIntoView({ block: "center" }), 60);
     }
     const bal = app.querySelector(".balken > div"); if (bal) bal.style.width = bal.dataset.pct + "%";
@@ -445,13 +457,22 @@
         b.parentElement.querySelectorAll("button").forEach(x => x.classList.remove("gewaehlt"));
         b.classList.add("gewaehlt"); document.getElementById("fehl").textContent = "";
         const eintrag = b.closest(".block-item"); if (eintrag) eintrag.classList.add("erledigt");
+        // Folgefragen dieser Frage ein- oder ausblenden; ausgeblendete Antworten verwerfen
+        s.ab.items.filter(it => it.nur_wenn && it.nur_wenn.item === b.dataset.i).forEach(it => {
+          const el = app.querySelector(`.block-item[data-id="${CSS.escape(it.id)}"]`); if (!el) return;
+          const an = itemAktiv(s.def, it); el.classList.toggle("versteckt", !an);
+          if (!an && antwort(s.def, it.id) !== undefined) {
+            delete (ZUSTAND.a[s.def._key] || {})[it.id]; sichern();
+            el.classList.remove("erledigt"); el.querySelectorAll("button").forEach(x => x.classList.remove("gewaehlt"));
+          }
+        });
         // zur nächsten offenen Frage weiterrollen, damit man nur noch tippen muss
-        const naechste = [...app.querySelectorAll(".block-item")].find(x => !x.classList.contains("erledigt"));
+        const naechste = [...app.querySelectorAll(".block-item:not(.versteckt)")].find(x => !x.classList.contains("erledigt"));
         if (naechste && eintrag && naechste !== eintrag) setTimeout(() => naechste.scrollIntoView({ behavior: "smooth", block: "center" }), 120);
         else if (!naechste) setTimeout(() => w.scrollIntoView({ behavior: "smooth", block: "center" }), 120);
       });
       w.onclick = () => {
-        const offen = s.ab.items.filter(it => antwort(s.def, it.id) === undefined).length;
+        const offen = s.ab.items.filter(it => itemAktiv(s.def, it) && antwort(s.def, it.id) === undefined).length;
         if (offen && !VORSCHAU) { document.getElementById("fehl").textContent = offen === 1 ? "Eine Frage ist noch offen." : `${offen} Fragen sind noch offen.`; return; }
         hilfeOderWeiter(s.def, s.ab.items.map(it => it.id), weiter);
       };
@@ -616,7 +637,7 @@
       if (!sichtbar(s)) return;                       // übersprungene Seiten zählen nicht als offen
       if (s.typ === "item" && typOf(s.item) === "skala" && antwort(s.def, s.item.id) === undefined) offen.push(i);
       if (s.typ === "item" && typOf(s.item) !== "skala" && s.item.pflicht && leer(zusatz(s.def, s.item.id))) offen.push(i);
-      if (s.typ === "block" && s.ab.items.some(it => antwort(s.def, it.id) === undefined)) offen.push(i);
+      if (s.typ === "block" && s.ab.items.some(it => itemAktiv(s.def, it) && antwort(s.def, it.id) === undefined)) offen.push(i);
       if (s.typ === "auswahl" && s.feld.pflicht && zusatz(s.def, s.feld.id) === undefined) offen.push(i);
       if (s.typ === "gruppe" && sichtbar(s) && gruppeFehler(s).length) offen.push(i);
     });
@@ -674,7 +695,7 @@
     const ende = new Date();
     const t = {}; let fragen = 0, beantwortet = 0;
     TESTS.forEach(def => {
-      const items = alleItems(def); fragen += items.length;
+      const items = alleItems(def); fragen += items.filter(it => itemAktiv(def, it)).length;
       const a = items.map(it => {
         if (typOf(it) !== "skala") { if (!leer(zusatz(def, it.id))) beantwortet++; return "-"; }
         const v = antwort(def, it.id); if (v !== undefined) beantwortet++; return v === undefined ? "-" : v.toString(36);
