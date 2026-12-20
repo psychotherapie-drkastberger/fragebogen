@@ -51,3 +51,15 @@ textarea { width: 100%; min-height: 140px; font: inherit; padding: 12px; border-
 input[type=number] { width: 100%; font: inherit; padding: 12px; border-radius: 12px; border: 1px solid var(--linie); margin: 0 0 6px; }
 .probezeile { padding: 5px 0; border-bottom: 1px solid var(--linie); font-size: 0.9rem; }
 .probezeile:last-child { border-bottom: 0; }
+.feld { margin: 14px 0; text-align: left; }
+.feld > label { display: block; font-weight: 600; margin-bottom: 4px; }
+.feld input[type=text], .feld input[type=email], .feld input[type=tel], .feld input[type=date], .feld textarea { width: 100%; box-sizing: border-box; font: inherit; padding: 10px 12px; border: 1px solid #c9d4d6; border-radius: 10px; background: #fff; }
+.feld .fehler { color: #b3262f; font-size: .9rem; min-height: 1em; margin-top: 3px; }
+.optionen-reihe { display: flex; flex-wrap: wrap; gap: 8px 18px; }
+label.radio { display: flex; align-items: center; gap: 6px; font-weight: 400; }
+label.zustimmung { display: flex; gap: 10px; align-items: flex-start; font-weight: 600; line-height: 1.4; }
+label.zustimmung input { width: 22px; height: 22px; flex: none; margin-top: 2px; }
+.unterschrift canvas { width: 100%; height: auto; aspect-ratio: 3 / 1; border: 2px dashed #9fb5b8; border-radius: 10px; background: #fff; touch-action: none; display: block; margin-bottom: 6px; }
+.karte ul { padding-left: 1.2em; }
+.karte li { margin: 4px 0; }
+.karte h2 { font-size: 1.15rem; margin: 0 0 10px; }
