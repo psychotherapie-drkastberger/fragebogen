@@ -186,13 +186,29 @@
   function zusatz(def, id) { return (ZUSTAND.x[def._key] || {})[id]; }
   function setzeZusatz(def, id, v) { (ZUSTAND.x[def._key] = ZUSTAND.x[def._key] || {})[id] = v; sichern(); }
 
+  const IST_FRAGE = t => t === "item" || t === "block" || t === "gruppe" || t === "text" || t === "auswahl";
+  function zaehler(i, s) {
+    // »Frage 3 von 10« im aktuellen Fragebogen, bei mehreren Bögen zusätzlich die Gesamtzahl (Birgit, 20.12.2026)
+    const alle = SCHRITTE.map((x, k) => [x, k]).filter(([x]) => IST_FRAGE(x.typ));
+    const eig = alle.filter(([x]) => x.def === s.def);
+    const nr = eig.findIndex(([, k]) => k === i) + 1, ges = alle.findIndex(([, k]) => k === i) + 1;
+    if (!nr) return "";
+    const mehrere = new Set(alle.map(([x]) => x.def)).size > 1;
+    return `<div class="zaehler-kopf">Frage ${nr} von ${eig.length}${mehrere ? ` <span>· insgesamt ${ges} von ${alle.length}</span>` : ""}</div>`;
+  }
   function kopfHTML(i, s) {
     const pct = Math.round(i / SCHRITTE.length * 100);
     return `<div class="kopf"><button id="zurueck" aria-label="Zurück">← Zurück</button><span>${esc(s.kopf || s.def.kurztitel || "")}</span><span>gespeichert</span></div>
-      <div class="balken"><div data-pct="${pct}"></div></div>`;
+      <div class="balken"><div data-pct="${pct}"></div></div>${zaehler(i, s)}${VORSCHAU ? vorschauLeiste(i) : ""}`;
+  }
+  function vorschauLeiste(i) {
+    // Ansicht der Therapeutin: frei vor- und zurückspringen, auch auf Seiten, die sonst erst nach gültigen Angaben kommen
+    return `<div class="vorschau-leiste"><button id="vz">‹</button><select id="vsel">${SCHRITTE.map((x, k) =>
+      `<option value="${k}" ${k === i ? "selected" : ""}>${k + 1}. ${esc((x.def.kurztitel || "") + " – " + (x.typ === "intro" ? "Einleitung" : x.typ === "gruppe" ? (x.ab.titel || "Angaben") : (x.item ? x.item.text : x.feld ? (x.feld.frage || x.feld.id) : x.typ)).slice(0, 70))}</option>`).join("")}</select><button id="vw">›</button></div>`;
   }
 
   function sichtbar(s) {
+    if (VORSCHAU) return true;                 // in der Ansicht der Therapeutin sind alle Seiten erreichbar
     const w = s.ab && s.ab.wenn; if (!w) return true;
     const v = zusatz(s.def, w.feld); return v !== undefined && v >= (w.ab || 1);
   }
@@ -253,6 +269,12 @@
     html += `</div>`;
     zeige(html);
     const bal = app.querySelector(".balken > div"); if (bal) bal.style.width = bal.dataset.pct + "%";
+    if (VORSCHAU) {
+      const vz = app.querySelector("#vz"), vw = app.querySelector("#vw"), vsel = app.querySelector("#vsel");
+      if (vz) vz.onclick = () => schritt(Math.max(0, (ZUSTAND.pos || 0) - 1), -1);
+      if (vw) vw.onclick = () => schritt((ZUSTAND.pos || 0) + 1);
+      if (vsel) vsel.onchange = () => schritt(parseInt(vsel.value, 10));
+    }
     document.getElementById("zurueck").onclick = () => schritt(i - 1, -1);
     if (s.typ === "gruppe") gruppeVerdrahten(s, weiter);
     const w = document.getElementById("w");
@@ -266,19 +288,19 @@
         auswahl.sort((x, y) => x - y); setzeZusatz(s.def, s.item.id, auswahl.slice());
         b.classList.toggle("gewaehlt", i < 0); fehl("");
       });
-      w.onclick = () => { if (s.item.pflicht && !auswahl.length) return fehl("Bitte mindestens eine Antwort wählen."); weiter(); };
+      w.onclick = () => { if ((!VORSCHAU && s.item.pflicht) && !auswahl.length) return fehl("Bitte mindestens eine Antwort wählen."); weiter(); };
     }
     if (s.typ === "item" && typOf(s.item) === "text") {
       const ta = document.getElementById("txt");
       ta.oninput = () => { setzeZusatz(s.def, s.item.id, ta.value); document.getElementById("zz").textContent = ta.value.length + " Zeichen"; fehl(""); };
-      w.onclick = () => { if (s.item.pflicht && !ta.value.trim()) return fehl("Bitte etwas eintragen."); weiter(); };
+      w.onclick = () => { if ((!VORSCHAU && s.item.pflicht) && !ta.value.trim()) return fehl("Bitte etwas eintragen."); weiter(); };
       const u = document.getElementById("ueber"); if (u) u.onclick = weiter;
     }
     if (s.typ === "item" && typOf(s.item) === "zahl") {
       const ein = document.getElementById("zahl");
       ein.oninput = () => { fehl(""); setzeZusatz(s.def, s.item.id, ein.value === "" ? undefined : Number(ein.value)); };
       w.onclick = () => {
-        if (ein.value === "") return s.item.pflicht ? fehl("Bitte eine Zahl eintragen.") : weiter();
+        if (ein.value === "") return (!VORSCHAU && s.item.pflicht) ? fehl("Bitte eine Zahl eintragen.") : weiter();
         const z = Number(ein.value);
         if (isNaN(z) || (s.item.min !== undefined && z < s.item.min) || (s.item.max !== undefined && z > s.item.max))
           return fehl(`Bitte eine Zahl${s.item.min !== undefined ? " ab " + s.item.min : ""}${s.item.max !== undefined ? " bis " + s.item.max : ""} eintragen.`);
@@ -308,7 +330,7 @@
       });
       w.onclick = () => {
         const offen = s.ab.items.filter(it => antwort(s.def, it.id) === undefined).length;
-        if (offen) { document.getElementById("fehl").textContent = offen === 1 ? "Eine Frage ist noch offen." : `${offen} Fragen sind noch offen.`; return; }
+        if (offen && !VORSCHAU) { document.getElementById("fehl").textContent = offen === 1 ? "Eine Frage ist noch offen." : `${offen} Fragen sind noch offen.`; return; }
         hilfeOderWeiter(s.def, s.ab.items.map(it => it.id), weiter);
       };
     }
@@ -340,7 +362,7 @@
   }
   function feldFehler(def, f) {
     const v = zusatz(def, f.id), leer_ = v === undefined || v === null || v === "" || v === false;
-    if (leer_) return f.pflicht ? (f.typ === "zustimmung" ? "Bitte bestätigen." : f.typ === "unterschrift" ? "Bitte unterschreiben." : "Bitte ausfüllen.") : "";
+    if (leer_) return (!VORSCHAU && f.pflicht) ? (f.typ === "zustimmung" ? "Bitte bestätigen." : f.typ === "unterschrift" ? "Bitte unterschreiben." : "Bitte ausfüllen.") : "";
     if (f.format === "svnr" && !svnrOk(v)) return "Bitte die 10-stellige Sozialversicherungsnummer prüfen.";
     if (f.format === "email" && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)) return "Bitte eine gültige E-Mail-Adresse eingeben.";
     if (f.format === "zahl" && !/^\d+$/.test(String(v).trim())) return "Bitte nur eine Zahl eingeben.";
