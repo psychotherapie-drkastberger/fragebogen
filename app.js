@@ -221,6 +221,8 @@
     } else if (s.typ === "item") {
       const it = s.item, t = typOf(it);
       html += `${s.ab.anweisung ? `<p class="anweisung">${esc(s.ab.anweisung)}</p>` : ""}<p class="frage">${esc(it.text)}</p>`;
+      // Übersetzte Fassung bzw. übersetztes Item: ganz klein vermerkt (Birgit, 20.12.2026)
+      if (it.uebersetzt || s.def.hinweis_uebersetzung) html += `<p class="uebersetzt">übersetzt</p>`;
       if (t === "skala") {
         if (it.hinweis) html += `<p class="leise">${esc(it.hinweis)}</p>`;
         const sk = s.def.skalen[it.skala]; const v = antwort(s.def, it.id);
