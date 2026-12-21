@@ -160,8 +160,9 @@
       def.abschnitte.forEach(ab => {
         if (ab.einleitung) s.push({ typ: "intro", def, kopf, text: ab.einleitung, titel: ab.gruppe ? "" : ab.titel, ab });
         if (ab.gruppe) { s.push({ typ: "gruppe", def, kopf, ab }); return; }
-        (ab.zusatz || []).forEach(f => s.push({ typ: f.typ, def, kopf, feld: f }));
-        if (!ab.items.length) return;
+        const zusatzSchritte = () => (ab.zusatz || []).forEach(f => s.push({ typ: f.typ, def, kopf, feld: f }));
+        if (!ab.zusatz_nach) zusatzSchritte();   // zusatz_nach: Zusatzfragen nach den Items (z. B. VDS27 »Mein wichtigstes Bedürfnis …«)
+        if (!ab.items.length) { if (ab.zusatz_nach) zusatzSchritte(); return; }
         // Birgit (20.12.2026): Bögen mit mehr als 20 Fragen als eine scrollbare Liste (wie PsyDix), der nächste Bogen auf der nächsten Seite
         const lang = alleItems(def).filter(it => typOf(it) === "skala").length > 20;
         if (def.darstellung === "block" || (lang && def.darstellung !== "immer_einzeln")) {
@@ -170,6 +171,7 @@
           ab.items.forEach(it => { if (typOf(it) === "skala") gruppe.push(it); else { fertig(); s.push({ typ: "item", def, kopf, ab, item: it }); } });
           fertig();
         } else ab.items.forEach(it => s.push({ typ: "item", def, kopf, ab, item: it }));
+        if (ab.zusatz_nach) zusatzSchritte();
       });
     });
     return s;
