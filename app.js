@@ -598,11 +598,13 @@
     const key = await crypto.subtle.importKey("raw", def._schluessel, "AES-GCM", false, ["decrypt"]);
     const roh = new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv: buf.slice(0, 12) }, key, buf.slice(12)));
     const pdf = await PDFLib.PDFDocument.load(roh); const form = pdf.getForm(); const seiten = pdf.getPages();
+    def.abschnitte.forEach(ab => (ab.zusatz || []).forEach(f => { if (f.pdf_feld_entfernen) try { form.removeField(form.getField(f.pdf_feld_entfernen)); } catch (e) { } }));
     def.abschnitte.forEach(ab => (ab.zusatz || []).forEach(f => {
       const v = x[f.id];
       if (v === undefined || v === null || v === "") return;
       try {
-        if (f.pdf_ankreuzen && typeof v === "number" && f.pdf_ankreuzen[v]) form.getCheckBox(f.pdf_ankreuzen[v]).check();
+        if (f.pdf_kreuz) { if (v === true) form.getCheckBox(f.pdf_kreuz).check(); }   // einzelnes Kästchen (Gruppenvertrag »18 Jahre oder älter«)
+        else if (f.pdf_ankreuzen && typeof v === "number" && f.pdf_ankreuzen[v]) form.getCheckBox(f.pdf_ankreuzen[v]).check();
         else if (f.pdf_unterschrift) { /* unten */ }
         else if (f.pdf_feld) form.getTextField(f.pdf_feld).setText(ohneSonderzeichen(f.format === "datum" ? datumDE(v) : v));
       } catch (e) { /* Feld fehlt in der Vorlage */ }
