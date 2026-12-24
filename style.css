@@ -114,3 +114,11 @@ button.leise-knopf { background: transparent; border: none; color: #6b7b80; font
 p.frage.offen-markiert { background: #fdecea; border-left: 4px solid #c0392b; padding: 8px 10px; border-radius: 8px; color: #8e1f15; }
 .offen-text { color: #c0392b; font-weight: 600; margin: 4px 0; }
 #fehl.fehler, .fehler { color: #c0392b; font-weight: 600; }
+
+/* Fragen mit eigenen Antwortsätzen untereinander statt als Zahlenknöpfe; Ergebnisbalken im Probelauf (24.12.2026) */
+.skala-reihe.saetze { grid-template-columns: 1fr; } .skala-reihe.saetze button { text-align: left; padding: 12px 14px; font-size: .95rem; hyphens: manual; }
+.erg-balken { margin: 0 0 18px; } .erg-balken p { margin: 0 0 6px; }
+.erg-spur { position: relative; height: 26px; background: #e9eded; } .erg-spur > i { position: absolute; inset: 0 auto 0 0; }
+.erg-spur > u { position: absolute; inset: 0; background-image: linear-gradient(to left, #fff 1px, transparent 1px); }
+.erg-zonen { display: flex; height: 12px; margin-top: 2px; } .erg-zonen i { border-right: 1px solid #fff; box-sizing: border-box; }
+.erg-legende { font-size: .82rem; margin-top: 6px; } .erg-legende span { display: block; } .erg-legende .an { font-weight: 700; } .erg-legende i { display: inline-block; width: 12px; height: 12px; margin-right: 7px; vertical-align: -1px; }
