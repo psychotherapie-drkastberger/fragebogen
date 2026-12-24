@@ -164,7 +164,8 @@
         if (!ab.zusatz_nach) zusatzSchritte();   // zusatz_nach: Zusatzfragen nach den Items (z. B. VDS27 »Mein wichtigstes Bedürfnis …«)
         if (!ab.items.length) { if (ab.zusatz_nach) zusatzSchritte(); return; }
         // Birgit (20.12.2026): Bögen mit mehr als 20 Fragen als eine scrollbare Liste (wie PsyDix), der nächste Bogen auf der nächsten Seite
-        const lang = alleItems(def).filter(it => typOf(it) === "skala").length > 20;
+        // Ausnahme (24.12.2026): Fragen mit eigenen Antwortsätzen (BDI-II, DIKJ …) sind als Liste mit Zahlenknöpfen nicht lesbar
+        const lang = alleItems(def).filter(it => typOf(it) === "skala").length > 20 && !ab.items.some(it => eigeneSaetze(def, it));
         if (def.darstellung === "block" || (lang && def.darstellung !== "immer_einzeln")) {
           let gruppe = [];
           const fertig = () => { if (gruppe.length) { s.push({ typ: "block", def, kopf, ab: Object.assign({}, ab, { items: gruppe }) }); gruppe = []; } };
@@ -175,6 +176,11 @@
       });
     });
     return s;
+  }
+  // Frage mit eigenen Antwortsätzen: Die Skala gehört nur zu dieser Frage, und die Antworten sind ganze Aussagen
+  function eigeneSaetze(def, it) {
+    const sk = def.skalen[it.skala]; if (!sk || typOf(it) !== "skala") return false;
+    return sk.labels.length >= 3 && sk.labels.some(l => String(l).length > 24) && alleItems(def).filter(x => x.skala === it.skala).length === 1;
   }
   function alleItems(def) { return def.abschnitte.flatMap(a => a.items); }
   // Folgefrage nur bei bestimmter Antwort, z. B. ADP-IV: Leid-Frage nur, wenn die Aussage mit 5–7 zutrifft
@@ -381,7 +387,8 @@
       }
     } else if (s.typ === "block") {
       // lange Antworttexte (z. B. 6-stufige Skalen): Zahlenknöpfe mit Legende oben, wie bei PsyDix
-      const kurzform = sk => sk.labels.length >= 4 && sk.labels.some(l => l.length > 14);
+      const saetze = new Set(s.ab.items.filter(it => eigeneSaetze(s.def, it)).map(it => s.def.skalen[it.skala]));
+      const kurzform = sk => !saetze.has(sk) && sk.labels.length >= 4 && sk.labels.some(l => l.length > 14);
       const skalen = [...new Set(s.ab.items.map(it => it.skala))].map(id => s.def.skalen[id]).filter(kurzform);
       const nummer = (sk, k) => String(sk.werte && sk.werte[k] !== undefined ? sk.werte[k] : k);
       // Birgit (20.12.2026): wie PsyDix – links die Fragen untereinander, rechts die Zahlen, die Bedeutung als mitlaufende Kopfzeile
@@ -395,7 +402,7 @@
         const nr = hauptNummer(s.def, it);   // laufende Nummer im Bogen, z. B. »15.«; Folgefragen ohne Nummer
         const bed = it.nur_wenn ? ` folgefrage${itemAktiv(s.def, it) ? "" : " versteckt"}` : "";
         const rot = ZEIGE_OFFEN && v === undefined && itemAktiv(s.def, it) ? " offen-markiert" : "";
-        return `<div class="block-item${v !== undefined ? " erledigt" : ""}${bed}${rot}" data-id="${esc(it.id)}"><p class="frage">${nr !== "" ? `<span class="nr">${nr}.</span> ` : it.ohne_nummer ? "" : `<span class="nr">↳</span> `}${esc(it.text)}</p>${it.hinweis ? `<p class="leise">${esc(it.hinweis)}</p>` : ""}<div class="skala-reihe${kf ? " zahlen" : ""}">` +
+        return `<div class="block-item${v !== undefined ? " erledigt" : ""}${bed}${rot}" data-id="${esc(it.id)}"><p class="frage">${nr !== "" ? `<span class="nr">${nr}.</span> ` : it.ohne_nummer ? "" : `<span class="nr">↳</span> `}${esc(it.text)}</p>${it.hinweis ? `<p class="leise">${esc(it.hinweis)}</p>` : ""}<div class="skala-reihe${kf ? " zahlen" : ""}${saetze.has(sk) ? " saetze" : ""}">` +
           sk.labels.map((lab, k) => `<button class="${v === k ? "option gewaehlt" : "option"}" data-i="${esc(it.id)}" data-k="${k}" title="${esc(lab)}" aria-label="${esc(lab)}">${kf ? `<b>${esc(nummer(sk, k))}</b>${tabelle ? "" : `<span class="lab">${esc(lab)}</span>`}` : esc(lab)}</button>`).join("") + `</div></div>`;
       }).join("") + `</div><div id="fehl" class="fehler"></div><button class="primaer" id="w">Weiter</button>`;
     }
@@ -781,6 +788,13 @@
   }
 
   // ---------- Probelauf (nur Vorschau) ----------
+  function balkenHTML(b) {
+    const sp = (b.max - b.min) || 1, pos = v => Math.max(0, Math.min(100, (v - b.min) / sp * 100));
+    const z = b.zonen.find(x => b.wert >= x.von && (b.wert < x.bis || (x.bis === b.max && b.wert <= x.bis))), zahl = x => String(x).replace(".", ",");
+    return `<div class="erg-balken"><p><b>${esc(b.name)}: ${esc(zahl(b.wert))}</b>${z ? `<br>${esc(z.text)}` : ` von ${esc(zahl(b.max))}`}</p>
+      <div class="erg-spur"><i data-stil="width:${pos(b.wert)}%;background:${z ? z.farbe : "#2f6f73"}"></i>${Number.isInteger(sp) && sp <= 130 ? `<u data-stil="background-size:${100 / sp}% 100%"></u>` : ""}</div>
+      ${b.zonen.length ? `<div class="erg-zonen">${b.zonen.map(x => `<i data-stil="width:${pos(x.bis) - pos(x.von)}%;background:${x.farbe}"></i>`).join("")}</div><div class="erg-legende">${b.zonen.map(x => `<span class="${x === z ? "an" : ""}"><i data-stil="background:${x.farbe}"></i>${esc(x.text)}</span>`).join("")}</div>` : ""}</div>`;
+  }
   async function probelauf(t, ende) {
     const def = TESTS[0]; let r;
     try {
@@ -796,6 +810,7 @@
     zeige(`<div class="karte"><div class="hinweis">Probelauf – nichts wurde verschickt.</div>
       <h1>Auswertung des Probelaufs</h1>
       ${a.diagnose ? `<p><b>Ergebnis:</b> ${esc(a.diagnose)}</p>` : ""}
+      ${(r.balken || []).map(balkenHTML).join("")}
       <div class="kasten">${a.kennwerte.map(k => `<div>${esc(k[0])}: <b>${esc(String(k[1]))}</b> ${esc(k[2] || "")}</div>`).join("")}</div>
       <h2>So wurden Ihre Antworten verstanden</h2>
       <div class="kasten">${alleItems(def).map(it => {
@@ -810,6 +825,7 @@
       ${Object.entries(r.zusatz).map(([k, v]) => `<div class="probezeile"><span class="leise">${esc(k)}</span><br>→ <b>${esc(String(v))}</b></div>`).join("")}</div>
       ${r.excel ? `<p class="leise">Eine Probe-Excel im Format der Patientenordner wurde erstellt: ${esc(r.excel)}</p>` : ""}
       <button class="primaer" id="nochmal">Vorschau neu starten</button></div>`);
+    app.querySelectorAll("[data-stil]").forEach(e => { e.style.cssText = e.dataset.stil; });     // Sicherheitsregel der Seite erlaubt keine style-Angaben im HTML
     document.getElementById("nochmal").onclick = () => { ZUSTAND = { b: lokalISO(new Date()), pos: 0, a: {}, x: {} }; sichern(); schritt(0); };
   }
 
