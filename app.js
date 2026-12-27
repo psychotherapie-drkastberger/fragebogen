@@ -971,7 +971,7 @@
       <p>Ihre ${VERTRAG.length && TESTS.every(d => d.art === "vertrag") ? "Angaben sind" : "Antworten sind"} online verschlüsselt bei ${esc(CFG.praxisName)} angekommen. Sie müssen nichts weiter tun.</p>
       <div class="kasten"><div>Rückgabe-Nr. <b>${esc(k.nr)}</b></div><div>ausgefüllt am ${esc(k.datumText)}</div></div>
       ${VERTRAG.length ? `<p>Hier können Sie Ihren unterschriebenen Vertrag gleich speichern. Eine Kopie bekommen Sie außerdem per E-Mail.</p><button class="primaer" id="vertragPdf">Unterschriebenen Vertrag herunterladen (PDF)</button>` : `<p class="leise">Sie können dieses Fenster jetzt schließen.</p>`}
-      ${sendewegeHTML("Zusätzlich selbst schicken (nicht nötig)", `Wenn Sie ganz sichergehen möchten, öffnet sich hier eine fertige Nachricht an ${CFG.praxisName}. Der Inhalt bleibt verschlüsselt.`)}
+      ${sendewegeHTML("Kurz Bescheid geben (nicht nötig)", `Wenn Sie ganz sichergehen möchten, können Sie ${CFG.praxisName} hier kurz Bescheid geben.`)}
       <button class="leise-knopf" id="karte">QR-Karte anzeigen</button>
     </div>`);
     sendewegeVerdrahten(k);
@@ -1070,28 +1070,38 @@
 
   // Birgit (27.12.2026): zweiter Weg nach dem automatischen Absenden – fertige Nachricht an die Praxis in E-Mail oder WhatsApp
   function alsText(k) { return k.brief ? briefText(k) : (k.teile || []).join("\n"); }
+  // Birgit (27.12.2026): »Ich möchte einen QR-Code und einen Hyperlink, aber nicht diese ganzen Linktexte.« In der Nachricht steht nur noch ein
+  // kurzer Satz mit der Rückgabe-Nr.; die verschlüsselten Antworten stecken im QR-Bild. Der lange Text bleibt als letzter Ausweg unter »Als Text kopieren«.
   function sendewegeHTML(titel, text, haupt) {
     return `<div class="sendewege"><h2>${esc(titel)}</h2><p class="leise">${esc(text)}</p>
-      <button class="${haupt ? "primaer" : ""}" id="mail">In E-Mail öffnen</button>
-      ${CFG.praxisWhatsApp ? `<button class="${haupt ? "primaer" : ""}" id="whatsapp">In WhatsApp öffnen</button>` : ""}<div id="swStatus" class="leise" role="status"></div></div>`;
+      ${kannTeilen() ? `<button class="${haupt ? "primaer" : ""}" id="qrTeilen">QR-Karte senden (E-Mail, WhatsApp …)</button>` : ""}
+      <button class="${haupt && !kannTeilen() ? "primaer" : ""}" id="mail">${haupt ? "E-Mail mit QR-Karte vorbereiten" : "Kurze E-Mail öffnen"}</button>
+      ${CFG.praxisWhatsApp ? `<button class="${haupt && !kannTeilen() ? "primaer" : ""}" id="whatsapp">${haupt ? "WhatsApp mit QR-Karte vorbereiten" : "Kurze WhatsApp-Nachricht öffnen"}</button>` : ""}<div id="swStatus" class="leise" role="status"></div></div>`;
+  }
+  function kannTeilen() { try { return !!(navigator.canShare && navigator.canShare({ files: [new File(["x"], "x.png", { type: "image/png" })] })); } catch (e) { return false; } }
+  async function kartenDateien(k) {
+    const nr = k.nr.replace("-", ""), blob = await new Promise(r => karteMalen(k).toBlob(r, "image/png")), f = [new File([blob], `Rueckgabe_${nr}.png`, { type: "image/png" })];
+    if (k.brief) f.push(new File([briefText(k)], `Antwort_${nr}.txt`, { type: "text/plain" }));
+    return f;
+  }
+  function nachricht(k, mitBild) {
+    return `Guten Tag,\n\n${k.gesendet ? "ich habe die Fragebögen ausgefüllt, sie sind online bei Ihnen angekommen." : "ich habe die Fragebögen ausgefüllt. Meine Antworten sind im QR-Bild im Anhang (verschlüsselt)."}\nRückgabe-Nr. ${k.nr}, ausgefüllt am ${k.datumText}.${mitBild && !k.gesendet ? "" : k.gesendet && mitBild ? "\nZur Sicherheit hängt die QR-Karte an." : ""}\n\nLiebe Grüße\n`;
   }
   function sendewegeVerdrahten(k) {
-    const roh = alsText(k), kopf = `Meine verschlüsselte Fragebogen-Rückgabe an ${CFG.praxisName} (Rückgabe-Nr. ${k.nr}):`;
     const st = t => { const e = document.getElementById("swStatus"); if (e) e.textContent = t; };
-    const handy = matchMedia("(pointer: coarse)").matches;
-    // Passt der verschlüsselte Text in die Nachricht, steht er schon drin; sonst liegt er in der Zwischenablage zum Einfügen
-    const oeffnen = async (bau, grenze) => {
-      const passt = roh.length <= grenze; let text = `${kopf}\n\n${roh}\n`;
-      if (!passt) {
-        let ok = false; try { await navigator.clipboard.writeText(roh); ok = true; } catch (e) { /* ohne Zwischenablage bleibt die QR-Karte */ }
-        text = `${kopf}\n\n${ok ? "[Bitte hier lange drücken und „Einfügen“ wählen]" : "[Bitte die gespeicherte QR-Karte anhängen]"}\n`;
-        st(ok ? "Ihre verschlüsselten Antworten sind kopiert. Bitte in der Nachricht einfügen und senden." : "Bitte zeigen Sie die QR-Karte an, speichern Sie das Bild und hängen Sie es an die Nachricht an.");
-      } else st("Die Nachricht ist fertig. Bitte nur noch auf „Senden“ tippen.");
-      const url = bau(encodeURIComponent(text));
-      if (url.startsWith("mailto:")) location.href = url; else if (!window.open(url, "_blank", "noopener")) { /* neues Fenster ohne Rückgabewert */ }
+    const laden = async () => { for (const f of await kartenDateien(k)) { const a = document.createElement("a"); a.href = URL.createObjectURL(f); a.download = f.name; document.body.appendChild(a); a.click(); a.remove(); } };
+    const teilen = document.getElementById("qrTeilen"); if (teilen) teilen.onclick = async () => {
+      try { await navigator.share({ files: await kartenDateien(k), title: "Fragebogen-Rückgabe " + k.nr, text: nachricht(k, true) }); st("Danke! Wenn die Nachricht verschickt ist, sind Sie fertig."); }
+      catch (e) { if (e && e.name !== "AbortError") st("Das Teilen hat nicht geklappt. Bitte versuchen Sie es mit der E-Mail."); } };
+    // Sind die Antworten schon angekommen, genügt der kurze Satz. Sonst wird das QR-Bild gespeichert und in der Nachricht angehängt.
+    const oeffnen = async bau => {
+      if (!k.gesendet) { await laden(); st(`Das Bild Rueckgabe_${k.nr.replace("-", "")}.png wurde gespeichert${k.brief ? ", dazu eine kleine Textdatei" : ""}. Bitte in der Nachricht über die Büroklammer anhängen und dann senden.`); }
+      else st("Die kurze Nachricht ist fertig. Bitte nur noch auf „Senden“ tippen.");
+      const url = bau(encodeURIComponent(nachricht(k, false)));
+      if (url.startsWith("mailto:")) location.href = url; else window.open(url, "_blank", "noopener");
     };
-    document.getElementById("mail").onclick = () => oeffnen(t => `mailto:${CFG.praxisMail}?subject=${encodeURIComponent("Fragebogen-Rückgabe " + k.nr)}&body=${t}`, handy ? 6000 : 1500);
-    const wa = document.getElementById("whatsapp"); if (wa) wa.onclick = () => oeffnen(t => `https://wa.me/${CFG.praxisWhatsApp}?text=${t}`, handy ? 6000 : 3500);
+    document.getElementById("mail").onclick = () => oeffnen(t => `mailto:${CFG.praxisMail}?subject=${encodeURIComponent("Fragebögen ausgefüllt, Rückgabe-Nr. " + k.nr)}&body=${t}`);
+    const wa = document.getElementById("whatsapp"); if (wa) wa.onclick = () => oeffnen(t => `https://wa.me/${CFG.praxisWhatsApp}?text=${t}`);
   }
 
   function karteZeigen(k, erneut) {
@@ -1099,36 +1109,18 @@
     const nrKurz = k.nr.replace("-", "");
     zeige(`<div class="karte mitte">
       <h1>${erneut ? "Ihre letzte Rückgabe-Karte" : "Fast fertig: bitte noch senden"}</h1>
-      ${erneut ? (k.gesendet ? `<p class="leise">Diese Antworten sind schon online angekommen. Noch einmal senden ist nicht nötig, schadet aber nicht.</p>` : "") : `<div class="hinweis">Das automatische Absenden hat gerade nicht geklappt. Ihre Antworten sind gesichert. Bitte schicken Sie sie mit einem der beiden Knöpfe.</div>`}
-      ${sendewegeHTML(`An ${CFG.praxisName} senden`, "Es öffnet sich eine fertige Nachricht. Der Inhalt bleibt verschlüsselt.", !erneut)}
-      <p class="leise">Oder diese Karte${k.brief ? " und die Datei" : ""} als Bild schicken:</p>
+      ${erneut ? (k.gesendet ? `<p class="leise">Diese Antworten sind schon online angekommen. Noch einmal senden ist nicht nötig, schadet aber nicht.</p>` : "") : `<div class="hinweis">Das automatische Absenden hat gerade nicht geklappt. Ihre Antworten sind gesichert. Bitte schicken Sie die QR-Karte mit einem der Knöpfe.</div>`}
+      ${sendewegeHTML(`An ${CFG.praxisName} senden`, "In der Nachricht steht nur ein kurzer Satz. Ihre Antworten stecken verschlüsselt im QR-Bild.", !erneut)}
+      <p class="leise">Das ist Ihre QR-Karte:</p>
       <img class="kartenbild" src="${url}" alt="Verschlüsselte Rückgabe-Karte, Rückgabe-Nr. ${esc(k.nr)}">
       <div id="status" class="leise"></div>
-      <button id="teilen">Karte senden</button>
       <a class="knopf" id="speichern" href="${url}" download="Rueckgabe_${nrKurz}.png">Bild speichern</a>
       ${k.brief ? `<button id="briefsp">Datei speichern</button>` : ""}
-      <button id="kopie">Rückgabe als Text kopieren</button>
+      <details class="leise"><summary>Klappt das Bild nicht?</summary><button id="kopie">Verschlüsselten Text kopieren</button></details>
       ${VERTRAG.length ? `<button class="primaer" id="vertragPdf">Unterschriebenen Vertrag herunterladen (PDF)</button>` : ""}
     </div>`);
     if (VERTRAG.length) vertragKnopf(VERTRAG[0].def, VERTRAG[0].x);
     const status = t => document.getElementById("status").textContent = t;
-    const dateien = async () => {
-      const blob = await new Promise(r => cv.toBlob(r, "image/png"));
-      const f = [new File([blob], `Rueckgabe_${nrKurz}.png`, { type: "image/png" })];
-      if (k.brief) f.push(new File([briefText(k)], `Antwort_${nrKurz}.txt`, { type: "text/plain" }));
-      return f;
-    };
-    document.getElementById("teilen").onclick = async () => {
-      try {
-        const files = await dateien();
-        if (navigator.canShare && navigator.canShare({ files })) {
-          await navigator.share({ files, title: "Fragebogen-Rückgabe", text: `Rückgabe-Nr. ${k.nr}` });
-          status("Danke! Wenn die Nachricht verschickt ist, sind Sie fertig.");
-        } else {
-          status("Ihr Gerät kann hier nicht direkt teilen. Bitte speichern Sie das Bild und senden Sie es als Anhang.");
-        }
-      } catch (e) { if (e && e.name !== "AbortError") status("Das Teilen hat nicht geklappt. Bitte speichern Sie das Bild und senden Sie es als Anhang."); }
-    };
     if (k.brief) document.getElementById("briefsp").onclick = () => {
       const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([briefText(k)], { type: "text/plain" }));
       a.download = `Antwort_${nrKurz}.txt`; document.body.appendChild(a); a.click(); a.remove();
