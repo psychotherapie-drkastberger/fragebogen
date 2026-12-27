@@ -8,5 +8,8 @@ window.FB_CONFIG = {
   // Mehr Teile als hier passen nicht gut auf eine Karte: dann zusätzlich Briefdatei
   qrMaxTeile: 3,
   // Sekunden pro Item für die Zeitschätzung auf der Startseite
-  sekundenProItem: 10
+  sekundenProItem: 10,
+  // Amtliche Übersicht der PDF-Signaturdienste (ID Austria) und kostenloser Dienst des E-Government-Innovationszentrums
+  idAustria: "https://pdf.egiz.gv.at/",
+  idAustriaInfo: "https://www.oesterreich.gv.at/landingpages/pdf_signatur_services"
 };
