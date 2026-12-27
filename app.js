@@ -896,11 +896,13 @@
   function gesendetZeigen(k) {
     zeige(`<div class="karte mitte">
       <h1>Geschafft, danke!</h1>
-      <p>Ihre Antworten sind verschlüsselt bei Ihrer Therapeutin angekommen. Sie müssen nichts weiter tun.</p>
+      <p>Ihre ${VERTRAG.length && TESTS.every(d => d.art === "vertrag") ? "Angaben sind" : "Antworten sind"} online verschlüsselt bei ${esc(CFG.praxisName)} angekommen. Sie müssen nichts weiter tun.</p>
       <div class="kasten"><div>Rückgabe-Nr. <b>${esc(k.nr)}</b></div><div>ausgefüllt am ${esc(k.datumText)}</div></div>
-      ${VERTRAG.length ? `<p>Hier können Sie Ihren unterschriebenen Vertrag für Ihre Unterlagen speichern:</p><button class="primaer" id="vertragPdf">Unterschriebenen Vertrag herunterladen (PDF)</button>` : `<p class="leise">Sie können dieses Fenster jetzt schließen.</p>`}
-      <button id="karte">Rückgabe-Karte trotzdem anzeigen</button>
+      ${VERTRAG.length ? `<p>Hier können Sie Ihren unterschriebenen Vertrag gleich speichern. Eine Kopie bekommen Sie außerdem per E-Mail.</p><button class="primaer" id="vertragPdf">Unterschriebenen Vertrag herunterladen (PDF)</button>` : `<p class="leise">Sie können dieses Fenster jetzt schließen.</p>`}
+      ${sendewegeHTML("Zusätzlich selbst schicken (nicht nötig)", `Wenn Sie ganz sichergehen möchten, öffnet sich hier eine fertige Nachricht an ${CFG.praxisName}. Der Inhalt bleibt verschlüsselt.`)}
+      <button class="leise-knopf" id="karte">QR-Karte anzeigen</button>
     </div>`);
+    sendewegeVerdrahten(k);
     document.getElementById("karte").onclick = () => karteZeigen(k, true);
     if (VERTRAG.length) vertragKnopf(VERTRAG[0].def, VERTRAG[0].x);
   }
@@ -994,18 +996,45 @@
     return `Verschlüsselte Antwort für Ihre Therapeutin (Rückgabe-Nr. ${k.nr}).\nBitte unverändert senden. Nur Ihre Therapeutin kann den Inhalt öffnen.\n\n-----BEGIN PRAXISBRIEF-----\n${zeilen}\n-----END PRAXISBRIEF-----\n`;
   }
 
+  // Birgit (27.12.2026): zweiter Weg nach dem automatischen Absenden – fertige Nachricht an die Praxis in E-Mail oder WhatsApp
+  function alsText(k) { return k.brief ? briefText(k) : (k.teile || []).join("\n"); }
+  function sendewegeHTML(titel, text, haupt) {
+    return `<div class="sendewege"><h2>${esc(titel)}</h2><p class="leise">${esc(text)}</p>
+      <button class="${haupt ? "primaer" : ""}" id="mail">In E-Mail öffnen</button>
+      ${CFG.praxisWhatsApp ? `<button class="${haupt ? "primaer" : ""}" id="whatsapp">In WhatsApp öffnen</button>` : ""}<div id="swStatus" class="leise" role="status"></div></div>`;
+  }
+  function sendewegeVerdrahten(k) {
+    const roh = alsText(k), kopf = `Meine verschlüsselte Fragebogen-Rückgabe an ${CFG.praxisName} (Rückgabe-Nr. ${k.nr}):`;
+    const st = t => { const e = document.getElementById("swStatus"); if (e) e.textContent = t; };
+    const handy = matchMedia("(pointer: coarse)").matches;
+    // Passt der verschlüsselte Text in die Nachricht, steht er schon drin; sonst liegt er in der Zwischenablage zum Einfügen
+    const oeffnen = async (bau, grenze) => {
+      const passt = roh.length <= grenze; let text = `${kopf}\n\n${roh}\n`;
+      if (!passt) {
+        let ok = false; try { await navigator.clipboard.writeText(roh); ok = true; } catch (e) { /* ohne Zwischenablage bleibt die QR-Karte */ }
+        text = `${kopf}\n\n${ok ? "[Bitte hier lange drücken und „Einfügen“ wählen]" : "[Bitte die gespeicherte QR-Karte anhängen]"}\n`;
+        st(ok ? "Ihre verschlüsselten Antworten sind kopiert. Bitte in der Nachricht einfügen und senden." : "Bitte zeigen Sie die QR-Karte an, speichern Sie das Bild und hängen Sie es an die Nachricht an.");
+      } else st("Die Nachricht ist fertig. Bitte nur noch auf „Senden“ tippen.");
+      const url = bau(encodeURIComponent(text));
+      if (url.startsWith("mailto:")) location.href = url; else if (!window.open(url, "_blank", "noopener")) { /* neues Fenster ohne Rückgabewert */ }
+    };
+    document.getElementById("mail").onclick = () => oeffnen(t => `mailto:${CFG.praxisMail}?subject=${encodeURIComponent("Fragebogen-Rückgabe " + k.nr)}&body=${t}`, handy ? 6000 : 1500);
+    const wa = document.getElementById("whatsapp"); if (wa) wa.onclick = () => oeffnen(t => `https://wa.me/${CFG.praxisWhatsApp}?text=${t}`, handy ? 6000 : 3500);
+  }
+
   function karteZeigen(k, erneut) {
     const cv = karteMalen(k); const url = cv.toDataURL("image/png");
     const nrKurz = k.nr.replace("-", "");
     zeige(`<div class="karte mitte">
-      <h1>${erneut ? "Ihre letzte Rückgabe-Karte" : "Geschafft, danke!"}</h1>
-      <p class="leise">Bitte senden Sie diese Karte${k.brief ? " und die Datei" : ""} an Ihre Therapeutin, per WhatsApp, E-Mail oder auf einem anderen Weg.</p>
+      <h1>${erneut ? "Ihre letzte Rückgabe-Karte" : "Fast fertig: bitte noch senden"}</h1>
+      ${erneut ? (k.gesendet ? `<p class="leise">Diese Antworten sind schon online angekommen. Noch einmal senden ist nicht nötig, schadet aber nicht.</p>` : "") : `<div class="hinweis">Das automatische Absenden hat gerade nicht geklappt. Ihre Antworten sind gesichert. Bitte schicken Sie sie mit einem der beiden Knöpfe.</div>`}
+      ${sendewegeHTML(`An ${CFG.praxisName} senden`, "Es öffnet sich eine fertige Nachricht. Der Inhalt bleibt verschlüsselt.", !erneut)}
+      <p class="leise">Oder diese Karte${k.brief ? " und die Datei" : ""} als Bild schicken:</p>
       <img class="kartenbild" src="${url}" alt="Verschlüsselte Rückgabe-Karte, Rückgabe-Nr. ${esc(k.nr)}">
       <div id="status" class="leise"></div>
-      <button class="primaer" id="teilen">Karte senden</button>
+      <button id="teilen">Karte senden</button>
       <a class="knopf" id="speichern" href="${url}" download="Rueckgabe_${nrKurz}.png">Bild speichern</a>
       ${k.brief ? `<button id="briefsp">Datei speichern</button>` : ""}
-      <button id="mail">Per E-Mail senden</button>
       <button id="kopie">Rückgabe als Text kopieren</button>
       ${VERTRAG.length ? `<button class="primaer" id="vertragPdf">Unterschriebenen Vertrag herunterladen (PDF)</button>` : ""}
     </div>`);
@@ -1032,15 +1061,9 @@
       const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([briefText(k)], { type: "text/plain" }));
       a.download = `Antwort_${nrKurz}.txt`; document.body.appendChild(a); a.click(); a.remove();
     };
-    const alsText = () => k.brief ? briefText(k) : k.teile.join("\n");
-    document.getElementById("mail").onclick = () => {
-      const kurz = !k.brief && alsText().length < 1800;
-      const body = kurz ? `Meine verschlüsselte Fragebogen-Rückgabe (Rückgabe-Nr. ${k.nr}):\n\n${alsText()}\n`
-        : `Meine Fragebogen-Rückgabe (Rückgabe-Nr. ${k.nr}). Bitte fügen Sie hier das gespeicherte Bild${k.brief ? " und die Datei" : ""} als Anhang an.\n`;
-      location.href = `mailto:${CFG.praxisMail}?subject=${encodeURIComponent("Fragebogen-Rückgabe " + k.nr)}&body=${encodeURIComponent(body)}`;
-    };
+    sendewegeVerdrahten(k);
     document.getElementById("kopie").onclick = async () => {
-      try { await navigator.clipboard.writeText(alsText()); status("Kopiert. Sie können den Text jetzt in eine Nachricht an Ihre Therapeutin einfügen."); }
+      try { await navigator.clipboard.writeText(alsText(k)); status("Kopiert. Sie können den Text jetzt in eine Nachricht an Ihre Therapeutin einfügen."); }
       catch (e) { status("Kopieren ist hier nicht möglich. Bitte verwenden Sie „Bild speichern“."); }
     };
   }
