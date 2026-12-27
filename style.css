@@ -136,3 +136,6 @@ p.frage.offen-markiert { background: #fdecea; border-left: 4px solid #c0392b; pa
   .viele.zahlen-tabelle .block-item .frage { flex: 1 1 100%; }
 }
 .skala-reihe.umbruch { grid-template-columns: repeat(auto-fit, minmax(48px, 1fr)); }
+.sendewege { margin: 18px 0 6px; padding: 14px; border: 1px solid var(--linie); border-radius: 12px; }
+.sendewege h2 { font-size: 1rem; margin: 0 0 4px; }
+.sendewege button { margin-top: 8px; }
