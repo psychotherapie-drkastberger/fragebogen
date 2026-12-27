@@ -153,10 +153,53 @@
   }
 
   // ---------- Ablauf in Schritte zerlegen ----------
+  // Birgit (27.12.2026): Bei mehreren aneinandergereihten Fragebögen nicht mehr jede Frage einzeln, sondern ein Bogen je
+  // Seite. Wenn-dann-Regeln:
+  //   - nur ein Fragebogen im Link            -> wie bisher (bis 20 Fragen einzeln, längere als Liste)
+  //   - zwei oder mehr Fragebögen             -> jeder Bogen auf EINE Seite, der nächste Bogen auf die nächste
+  //   - ein Bogen hat mehr als SEITE_MAX      -> auf möglichst wenige, etwa gleich lange Seiten verteilt
+  //     (Fragen mit ganzen Antwortsätzen, z. B. BDI-II, und Mehrfachauswahlen zählen doppelt, weil sie mehr Platz brauchen)
+  //   - Abschnitt nur unter einer Bedingung   -> eigene Seite, damit er übersprungen werden kann
+  //   - Folgefragen                           -> immer auf derselben Seite wie ihre Hauptfrage
+  const SEITE_MAX = 30;
+  function seitenBauen(def, kopf) {
+    const seiten = []; let folge = [], bedingt = null;
+    const schluss = () => {
+      if (!folge.length) return;
+      const gesamt = folge.reduce((n, e) => n + e.gewicht, 0), zahl = Math.max(1, Math.ceil(gesamt / SEITE_MAX)), ziel = gesamt / zahl;
+      let seite = [], summe = 0, vorher = 0;
+      const ab = bedingt ? { wenn: bedingt } : {};
+      const legen = () => { if (seite.length) seiten.push({ typ: "seite", def, kopf, ab, elemente: seite }); seite = []; };
+      folge.forEach((e, k) => {
+        const rest = e.gewicht / 2;
+        if (seite.length && !e.haengt && seiten.length - vorher < zahl - 1 && summe + rest > ziel * (seiten.length - vorher + 1)) legen();
+        seite.push(e); summe += e.gewicht;
+      });
+      legen(); folge = [];
+    };
+    def.abschnitte.forEach(ab => {
+      const w = ab.wenn || null;
+      if (ab.gruppe) { schluss(); if (ab.einleitung) seiten.push({ typ: "intro", def, kopf, text: ab.einleitung, titel: "", ab }); seiten.push({ typ: "gruppe", def, kopf, ab }); return; }
+      if (w || bedingt) { schluss(); }
+      bedingt = w;
+      const felder = (ab.zusatz || []).map(f => ({ ab, feld: f, gewicht: 1 }));
+      const fragen = ab.items.map(it => ({ ab, item: it, haengt: !!it.nur_wenn, gewicht: it.nur_wenn ? .7 : typOf(it) === "mehrfach" || eigeneSaetze(def, it) ? 2 : 1 }));
+      const alle = ab.zusatz_nach ? fragen.concat(felder) : felder.concat(fragen);
+      if (!alle.length && ab.einleitung) alle.push({ ab, gewicht: 0 });
+      if (alle.length) alle[0].beginn = true;
+      folge = folge.concat(alle);
+    });
+    schluss();
+    const eigene = seiten.filter(x => x.typ === "seite"); eigene.forEach((x, k) => { x.nr = k + 1; x.von = eigene.length; });
+    return seiten;
+  }
+
   function schritteBauen(tests) {
     const s = [];
+    const mehrere = tests.filter(d => d.art !== "vertrag").length > 1;
     tests.forEach((def, ti) => {
       const kopf = tests.length > 1 ? `Bogen ${ti + 1}/${tests.length}` : "";
+      if (mehrere && def.art !== "vertrag") { s.push(...seitenBauen(def, kopf)); return; }
       def.abschnitte.forEach(ab => {
         if (ab.einleitung) s.push({ typ: "intro", def, kopf, text: ab.einleitung, titel: ab.gruppe ? "" : ab.titel, ab });
         if (ab.gruppe) { s.push({ typ: "gruppe", def, kopf, ab }); return; }
@@ -272,10 +315,15 @@
       zwischenstandLoeschen();
       meldung("Gelöscht", "Ihr Zwischenstand wurde von diesem Gerät gelöscht. Wenn Sie den Fragebogen noch ausfüllen möchten, öffnen Sie den Link einfach erneut.");
     };
-    if (laufend) document.getElementById("weiter").onclick = () => schritt(ZUSTAND.pos);
+    if (laufend) document.getElementById("weiter").onclick = () => {
+      if (SCHRITTE.some(x => x.typ === "seite") && ZUSTAND.n !== SCHRITTE.length) {      // begonnen, als noch jede Frage eine Seite hatte
+        const offen = offeneSchritte(); ZUSTAND.n = SCHRITTE.length; return schritt(offen.length ? offen[0] : SCHRITTE.length);
+      }
+      schritt(Math.min(ZUSTAND.pos, SCHRITTE.length));
+    };
     document.getElementById("neu").onclick = () => {
       if (laufend && !confirm("Wirklich von vorne beginnen? Ihre bisherigen Antworten werden gelöscht.")) return;
-      ZUSTAND = { b: lokalISO(new Date()), pos: 0, a: {}, x: {} }; sichern(); schritt(0);
+      ZUSTAND = { b: lokalISO(new Date()), pos: 0, n: SCHRITTE.length, a: {}, x: {} }; sichern(); schritt(0);
     };
     if (letzte) document.getElementById("letzte").onclick = () => letzte.gesendet ? gesendetZeigen(letzte) : karteZeigen(letzte, true);
   }
@@ -290,10 +338,11 @@
   function zusatz(def, id) { return (ZUSTAND.x[def._key] || {})[id]; }
   function setzeZusatz(def, id, v) { (ZUSTAND.x[def._key] = ZUSTAND.x[def._key] || {})[id] = v; sichern(); }
 
-  const IST_FRAGE = t => t === "item" || t === "block" || t === "gruppe" || t === "text" || t === "auswahl";
+  const skalenItems = s => s.typ === "seite" ? s.elemente.filter(e => e.item && typOf(e.item) === "skala").map(e => e.item) : s.ab.items;
+  const IST_FRAGE = t => t === "item" || t === "block" || t === "seite" || t === "gruppe" || t === "text" || t === "auswahl";
   function zaehler(i, s) {
     // »Frage 3 von 10« bzw. bei Listen »Fragen 16–30 von 124« im aktuellen Bogen, bei mehreren Bögen zusätzlich insgesamt
-    const anzahl = x => x.typ === "block" ? x.ab.items.filter(it => !it.nur_wenn).length : 1;
+    const anzahl = x => x.typ === "seite" ? x.elemente.filter(e => e.feld || (e.item && !e.item.nur_wenn)).length : x.typ === "block" ? x.ab.items.filter(it => !it.nur_wenn).length : 1;
     let vorEig = 0, eigGes = 0, vorAlle = 0, alleGes = 0, gefunden = false;
     const defs = new Set();
     SCHRITTE.forEach((x, k) => {
@@ -305,6 +354,7 @@
     });
     if (!IST_FRAGE(s.typ)) return "";
     const n = anzahl(s), von = vorEig + 1, bis = vorEig + n;
+    if (s.typ === "seite") return `<div class="zaehler-kopf">${s.von > 1 ? `Seite ${s.nr} von ${s.von} dieses Bogens` : `${n} ${n === 1 ? "Frage" : "Fragen"} auf dieser Seite`} <span>· insgesamt ${vorAlle + n} von ${alleGes}</span></div>`;
     const text = n > 1 ? `Fragen ${von}–${bis} von ${eigGes}` : `Frage ${von} von ${eigGes}`;
     return `<div class="zaehler-kopf">${text}${defs.size > 1 ? ` <span>· insgesamt ${vorAlle + n} von ${alleGes}</span>` : ""}</div>`;
   }
@@ -322,7 +372,7 @@
   function vorschauLeiste(i) {
     // Ansicht der Therapeutin: frei vor- und zurückspringen, auch auf Seiten, die sonst erst nach gültigen Angaben kommen
     return `<div class="vorschau-leiste"><button id="vz">‹</button><select id="vsel">${SCHRITTE.map((x, k) =>
-      `<option value="${k}" ${k === i ? "selected" : ""}>${k + 1}. ${esc((x.def.kurztitel || "") + " – " + (x.typ === "intro" ? "Einleitung" : x.typ === "gruppe" ? (x.ab.titel || "Angaben") : (x.item ? x.item.text : x.feld ? (x.feld.frage || x.feld.id) : x.typ === "block" ? ((x.ab.titel ? x.ab.titel + ": " : "") + x.ab.items[0].text) : x.typ)).slice(0, 70))}</option>`).join("")}</select><button id="vw">›</button></div>`;
+      `<option value="${k}" ${k === i ? "selected" : ""}>${k + 1}. ${esc((x.def.kurztitel || "") + " – " + (x.typ === "intro" ? "Einleitung" : x.typ === "seite" ? `Seite ${x.nr} von ${x.von}` : x.typ === "gruppe" ? (x.ab.titel || "Angaben") : (x.item ? x.item.text : x.feld ? (x.feld.frage || x.feld.id) : x.typ === "block" ? ((x.ab.titel ? x.ab.titel + ": " : "") + x.ab.items[0].text) : x.typ)).slice(0, 70))}</option>`).join("")}</select><button id="vw">›</button></div>`;
   }
 
   function sichtbar(s) {
@@ -332,6 +382,84 @@
     const felder = Array.isArray(w.feld) ? w.feld : [w.feld];
     const passt = f => { let v = zusatz(s.def, f); if (v === undefined) v = antwort(s.def, f); return v !== undefined && v !== null && v >= (w.ab ?? 1); };
     return w.alle ? felder.every(passt) : felder.some(passt);
+  }
+  function blockHTML(def, ab, items, bild, kopfDa) {   // kopfDa: Skalen, deren Bedeutung in diesem Abschnitt schon oben steht
+      // lange Antworttexte (z. B. 6-stufige Skalen): Zahlenknöpfe mit Legende oben, wie bei PsyDix
+      const saetze = new Set(items.filter(it => eigeneSaetze(def, it)).map(it => def.skalen[it.skala]));
+      const kurzform = sk => !saetze.has(sk) && sk.labels.length >= 4 && sk.labels.some(l => l.length > 14);
+      const skalen = [...new Set(items.map(it => it.skala))].map(id => def.skalen[id]).filter(kurzform);
+      const nummer = (sk, k) => String(sk.werte && sk.werte[k] !== undefined ? sk.werte[k] : k);
+      // Birgit (20.12.2026): wie PsyDix – links die Fragen untereinander, rechts die Zahlen, die Bedeutung als mitlaufende Kopfzeile
+      const tabelle = skalen.length === 1 && items.every(it => def.skalen[it.skala] === skalen[0]);
+      const kopfzeile = tabelle ? `<div class="zahlen-kopf${skalen[0].labels.length > 7 ? " viele" : ""}"><div class="zk-leer">Frage</div><div class="zk-spalten">${skalen[0].labels.map((l, k) =>
+        `<div><b>${esc(nummer(skalen[0], k))}</b><span>${esc(l)}</span></div>`).join("")}</div></div>` : "";
+      return bild + `${ab.anweisung ? `<p class="anweisung">${esc(ab.anweisung)}</p>` : ""}${def.hinweis_uebersetzung ? `<p class="uebersetzt">übersetzt</p>` : ""}` +
+        ((kopfDa || []).length && skalen.every(sk => kopfDa.includes(sk)) ? "" : tabelle ? kopfzeile : skalen.map(sk => `<div class="legende">${sk.labels.map((l, k) => `<span><b>${esc(nummer(sk, k))}</b> ${esc(l)}</span>`).join("")}</div>`).join("")) +
+        `<div class="${tabelle ? "zahlen-tabelle" + (skalen[0].labels.length > 7 ? " viele" : "") : ""}">` + items.map(it => {
+        const sk = def.skalen[it.skala]; const v = antwort(def, it.id); const kf = kurzform(sk);
+        const nr = hauptNummer(def, it);   // laufende Nummer im Bogen, z. B. »15.«; Folgefragen ohne Nummer
+        const bed = it.nur_wenn ? ` folgefrage${itemAktiv(def, it) ? "" : " versteckt"}` : "";
+        const rot = ZEIGE_OFFEN && v === undefined && itemAktiv(def, it) ? " offen-markiert" : "";
+        return `<div class="block-item${v !== undefined ? " erledigt" : ""}${bed}${rot}" data-id="${esc(it.id)}"><p class="frage">${nr !== "" ? `<span class="nr">${nr}.</span> ` : it.ohne_nummer ? "" : `<span class="nr">↳</span> `}${esc(it.text)}</p>${it.hinweis ? `<p class="leise">${esc(it.hinweis)}</p>` : ""}<div class="skala-reihe${kf ? " zahlen" : ""}${!tabelle && sk.labels.length > 7 ? " umbruch" : ""}${saetze.has(sk) ? " saetze" : ""}">` +
+          sk.labels.map((lab, k) => `<button class="${v === k ? "option gewaehlt" : "option"}" data-i="${esc(it.id)}" data-k="${k}" title="${esc(lab)}" aria-label="${esc(lab)}">${kf ? `<b>${esc(nummer(sk, k))}</b>${tabelle ? "" : `<span class="lab">${esc(lab)}</span>`}` : esc(lab)}</button>`).join("") + `</div></div>`;
+      }).join("") + `</div>`;
+  }
+  // Eine ganze Bogenseite: Abschnitt für Abschnitt Einleitung, Fragen und Zusatzfelder untereinander
+  function seiteHTML(s) {
+    const def = s.def; let html = "", k = 0; const el = s.elemente;
+    while (k < el.length) {
+      const ab = el[k].ab; html += `<section class="teil">`;
+      if (el[k].beginn) html += `${ab.titel && (ab.einleitung || !ab.anweisung) && def.abschnitte.length > 1 ? `<h2>${esc(ab.titel)}</h2>` : ""}${ab.einleitung ? `<div class="teil-text">${absaetze(ab.einleitung)}</div>` : ""}`;
+      let ersteReihe = true, kopfDa = [];
+      while (k < el.length && el[k].ab === ab) {
+        if (el[k].item && typOf(el[k].item) === "skala") {
+          const reihe = []; while (k < el.length && el[k].ab === ab && el[k].item && typOf(el[k].item) === "skala") reihe.push(el[k++].item);
+          html += blockHTML(def, ersteReihe ? ab : {}, reihe, ersteReihe ? bildHTML({ def, ab }) : "", kopfDa); ersteReihe = false;
+          kopfDa = [...new Set(kopfDa.concat(reihe.map(it => def.skalen[it.skala])))];
+        } else {
+          if (ersteReihe && el[k].item && ab.anweisung) { html += `<p class="anweisung">${esc(ab.anweisung)}</p>`; ersteReihe = false; }
+          html += el[k].item || el[k].feld ? feldAufSeite(def, el[k]) : ""; k++;
+        }
+      }
+      html += `</section>`;
+    }
+    return html;
+  }
+  function feldAufSeite(def, e) {
+    const it = e.item || e.feld, t = it.typ, v = zusatz(def, it.id), nr = e.item ? hauptNummer(def, it) : "";
+    const bed = it.nur_wenn ? ` folgefrage${itemAktiv(def, it) ? "" : " versteckt"}` : "";
+    const rot = ZEIGE_OFFEN && feldOffen(def, e) ? " offen-markiert" : "";
+    let h = `<div class="block-item zusatzfeld${bed}${rot}" data-id="${esc(it.id)}"><p class="frage">${nr !== "" ? `<span class="nr">${nr}.</span> ` : ""}${esc(it.text || it.frage)}</p>${it.hinweis ? `<p class="leise">${esc(it.hinweis)}</p>` : ""}`;
+    if (t === "auswahl" || t === "mehrfach") {
+      if (t === "mehrfach") h += `<p class="leise">Mehrere Antworten möglich.</p>`;
+      h += `<div class="skala-reihe saetze">` + it.optionen.map((o, k) => `<button class="feldwahl option${(t === "auswahl" ? v === k : (v || []).includes(k)) ? " gewaehlt" : ""}" data-k="${k}">${esc(o)}</button>`).join("") + `</div>`;
+    } else if (t === "zahl") h += `<input type="number" inputmode="decimal" value="${v === undefined ? "" : esc(String(v))}">${it.einheit ? `<p class="leise">${esc(it.einheit)}</p>` : ""}`;
+    else h += `<textarea maxlength="20000" rows="2">${esc(v || "")}</textarea>`;
+    return h + `</div>`;
+  }
+  // Muss dieses Feld noch ausgefüllt werden? Auswahlfragen waren einzeln auch nur durch Antippen zu verlassen.
+  function feldOffen(def, e) {
+    const it = e.item || e.feld; if (!it || typOf(it) === "skala" && e.item) return false;
+    if (e.item && !itemAktiv(def, it)) return false;
+    const v = zusatz(def, it.id);
+    if (it.typ === "zahl" && !leer(v)) return isNaN(v) || (it.min !== undefined && v < it.min) || (it.max !== undefined && v > it.max);
+    return (it.pflicht || it.typ === "auswahl") && leer(typeof v === "string" ? v.trim() : v);
+  }
+  function seiteVerdrahten(s) {
+    s.elemente.filter(e => e.feld || (e.item && typOf(e.item) !== "skala")).forEach(e => {
+      const it = e.item || e.feld, el = app.querySelector(`.zusatzfeld[data-id="${CSS.escape(it.id)}"]`); if (!el) return;
+      const gut = () => { el.classList.remove("offen-markiert"); document.getElementById("fehl").textContent = ""; };
+      el.querySelectorAll("button.feldwahl").forEach(b => b.onclick = () => {
+        const k = Number(b.dataset.k); gut();
+        if (it.typ === "auswahl") { setzeZusatz(s.def, it.id, k); el.querySelectorAll("button").forEach(x => x.classList.toggle("gewaehlt", x === b)); return; }
+        const w = (zusatz(s.def, it.id) || []).slice(), i = w.indexOf(k);
+        if (i >= 0) w.splice(i, 1); else w.push(k);
+        w.sort((x, y) => x - y); setzeZusatz(s.def, it.id, w); b.classList.toggle("gewaehlt", i < 0);
+      });
+      const ta = el.querySelector("textarea"), za = el.querySelector("input");
+      if (ta) ta.oninput = () => { setzeZusatz(s.def, it.id, ta.value); gut(); ta.style.height = "auto"; ta.style.height = Math.min(400, ta.scrollHeight + 4) + "px"; };
+      if (za) za.oninput = () => { setzeZusatz(s.def, it.id, za.value === "" ? undefined : Number(za.value)); gut(); };
+    });
   }
   function schritt(i, richtung) {
     richtung = richtung || 1;
@@ -386,31 +514,15 @@
           <button class="primaer" id="w">Weiter</button>${it.pflicht ? "" : `<button id="ueber">Überspringen</button>`}`;
       }
     } else if (s.typ === "block") {
-      // lange Antworttexte (z. B. 6-stufige Skalen): Zahlenknöpfe mit Legende oben, wie bei PsyDix
-      const saetze = new Set(s.ab.items.filter(it => eigeneSaetze(s.def, it)).map(it => s.def.skalen[it.skala]));
-      const kurzform = sk => !saetze.has(sk) && sk.labels.length >= 4 && sk.labels.some(l => l.length > 14);
-      const skalen = [...new Set(s.ab.items.map(it => it.skala))].map(id => s.def.skalen[id]).filter(kurzform);
-      const nummer = (sk, k) => String(sk.werte && sk.werte[k] !== undefined ? sk.werte[k] : k);
-      // Birgit (20.12.2026): wie PsyDix – links die Fragen untereinander, rechts die Zahlen, die Bedeutung als mitlaufende Kopfzeile
-      const tabelle = skalen.length === 1 && s.ab.items.every(it => s.def.skalen[it.skala] === skalen[0]);
-      const kopfzeile = tabelle ? `<div class="zahlen-kopf"><div class="zk-leer">Frage</div><div class="zk-spalten">${skalen[0].labels.map((l, k) =>
-        `<div><b>${esc(nummer(skalen[0], k))}</b><span>${esc(l)}</span></div>`).join("")}</div></div>` : "";
-      html += bildHTML(s) + `${s.ab.anweisung ? `<p class="anweisung">${esc(s.ab.anweisung)}</p>` : ""}${s.def.hinweis_uebersetzung ? `<p class="uebersetzt">übersetzt</p>` : ""}` +
-        (tabelle ? kopfzeile : skalen.map(sk => `<div class="legende">${sk.labels.map((l, k) => `<span><b>${esc(nummer(sk, k))}</b> ${esc(l)}</span>`).join("")}</div>`).join("")) +
-        `<div class="${tabelle ? "zahlen-tabelle" : ""}">` + s.ab.items.map(it => {
-        const sk = s.def.skalen[it.skala]; const v = antwort(s.def, it.id); const kf = kurzform(sk);
-        const nr = hauptNummer(s.def, it);   // laufende Nummer im Bogen, z. B. »15.«; Folgefragen ohne Nummer
-        const bed = it.nur_wenn ? ` folgefrage${itemAktiv(s.def, it) ? "" : " versteckt"}` : "";
-        const rot = ZEIGE_OFFEN && v === undefined && itemAktiv(s.def, it) ? " offen-markiert" : "";
-        return `<div class="block-item${v !== undefined ? " erledigt" : ""}${bed}${rot}" data-id="${esc(it.id)}"><p class="frage">${nr !== "" ? `<span class="nr">${nr}.</span> ` : it.ohne_nummer ? "" : `<span class="nr">↳</span> `}${esc(it.text)}</p>${it.hinweis ? `<p class="leise">${esc(it.hinweis)}</p>` : ""}<div class="skala-reihe${kf ? " zahlen" : ""}${saetze.has(sk) ? " saetze" : ""}">` +
-          sk.labels.map((lab, k) => `<button class="${v === k ? "option gewaehlt" : "option"}" data-i="${esc(it.id)}" data-k="${k}" title="${esc(lab)}" aria-label="${esc(lab)}">${kf ? `<b>${esc(nummer(sk, k))}</b>${tabelle ? "" : `<span class="lab">${esc(lab)}</span>`}` : esc(lab)}</button>`).join("") + `</div></div>`;
-      }).join("") + `</div><div id="fehl" class="fehler"></div><button class="primaer" id="w">Weiter</button>`;
+      html += blockHTML(s.def, s.ab, s.ab.items, bildHTML(s)) + `<div id="fehl" class="fehler"></div><button class="primaer" id="w">Weiter</button>`;
+    } else if (s.typ === "seite") {
+      html += seiteHTML(s) + `<div id="fehl" class="fehler"></div><button class="primaer" id="w">Weiter</button>`;
     }
     html += `</div>`;
     zeige(html);
     document.body.classList.toggle("breit", !!app.querySelector(".zahlen-tabelle"));   // Tabellen-Seiten breiter
-    if (s.typ === "block") {   // beim Wiederöffnen: zur ersten noch offenen Frage springen (alles ist schon gespeichert)
-      const items = [...app.querySelectorAll(".block-item:not(.versteckt)")], offen = items.find(x => !x.classList.contains("erledigt"));
+    if (s.typ === "block" || s.typ === "seite") {   // beim Wiederöffnen: zur ersten noch offenen Frage springen (alles ist schon gespeichert)
+      const items = [...app.querySelectorAll(".block-item:not(.versteckt):not(.zusatzfeld)")], offen = ZEIGE_OFFEN && app.querySelector(".offen-markiert") || items.find(x => !x.classList.contains("erledigt"));
       if (offen && offen !== items[0]) setTimeout(() => offen.scrollIntoView({ block: "center" }), 60);
     }
     const bal = app.querySelector(".balken > div"); if (bal) bal.style.width = bal.dataset.pct + "%";
@@ -467,29 +579,34 @@
         b.classList.add("gewaehlt"); setTimeout(() => s.typ === "item" ? hilfeOderWeiter(s.def, [s.item.id], weiter) : weiter(), 220);
       });
     }
-    if (s.typ === "block") {
-      app.querySelectorAll("button.option").forEach(b => b.onclick = () => {
+    if (s.typ === "block" || s.typ === "seite") {
+      const fragen = skalenItems(s), felder = s.typ === "seite" ? s.elemente.filter(e => e.feld || (e.item && typOf(e.item) !== "skala")) : [];
+      const folgen = fragen.concat(felder.filter(e => e.item).map(e => e.item));
+      if (s.typ === "seite") seiteVerdrahten(s);
+      app.querySelectorAll("button.option:not(.feldwahl)").forEach(b => b.onclick = () => {
         setzeAntwort(s.def, b.dataset.i, Number(b.dataset.k));
         b.parentElement.querySelectorAll("button").forEach(x => x.classList.remove("gewaehlt"));
         b.classList.add("gewaehlt"); document.getElementById("fehl").textContent = "";
         const eintrag = b.closest(".block-item"); if (eintrag) { eintrag.classList.add("erledigt"); eintrag.classList.remove("offen-markiert"); }
         // Folgefragen dieser Frage ein- oder ausblenden; ausgeblendete Antworten verwerfen
-        s.ab.items.filter(it => it.nur_wenn && it.nur_wenn.item === b.dataset.i).forEach(it => {
+        folgen.filter(it => it.nur_wenn && it.nur_wenn.item === b.dataset.i).forEach(it => {
           const el = app.querySelector(`.block-item[data-id="${CSS.escape(it.id)}"]`); if (!el) return;
           const an = itemAktiv(s.def, it); el.classList.toggle("versteckt", !an);
-          if (!an && antwort(s.def, it.id) !== undefined) {
-            delete (ZUSTAND.a[s.def._key] || {})[it.id]; sichern();
+          if (!an && (antwort(s.def, it.id) !== undefined || !leer(zusatz(s.def, it.id)))) {
+            delete (ZUSTAND.a[s.def._key] || {})[it.id]; delete (ZUSTAND.x[s.def._key] || {})[it.id]; sichern();
             el.classList.remove("erledigt"); el.querySelectorAll("button").forEach(x => x.classList.remove("gewaehlt"));
           }
         });
         // zur nächsten offenen Frage weiterrollen, damit man nur noch tippen muss
-        const naechste = [...app.querySelectorAll(".block-item:not(.versteckt)")].find(x => !x.classList.contains("erledigt"));
+        const naechste = [...app.querySelectorAll(".block-item:not(.versteckt):not(.zusatzfeld)")].find(x => !x.classList.contains("erledigt"));
+        const reihe = [...app.querySelectorAll(".block-item:not(.versteckt)")], danach = reihe[reihe.indexOf(eintrag) + 1];
+        if (danach && danach.classList.contains("zusatzfeld")) return;   // Zusatzfeld direkt darunter: nicht darüber hinwegrollen
         if (naechste && eintrag && naechste !== eintrag) setTimeout(() => naechste.scrollIntoView({ behavior: "smooth", block: "center" }), 120);
         else if (!naechste) setTimeout(() => w.scrollIntoView({ behavior: "smooth", block: "center" }), 120);
       });
       w.onclick = () => {
         // Birgit (20.12.2026): Weiter erst, wenn alles beantwortet ist; offene Fragen rot markieren (auch in der Vorschau – frei springen geht dort über die Leiste)
-        const offeneItems = s.ab.items.filter(it => itemAktiv(s.def, it) && antwort(s.def, it.id) === undefined);
+        const offeneItems = fragen.filter(it => itemAktiv(s.def, it) && antwort(s.def, it.id) === undefined).concat(felder.filter(e => feldOffen(s.def, e)).map(e => e.item || e.feld));
         const offen = offeneItems.length;
         if (offen) {
           offeneItems.forEach(it => { const el = app.querySelector(`.block-item[data-id="${CSS.escape(it.id)}"]`); if (el) el.classList.add("offen-markiert"); });
@@ -497,7 +614,7 @@
           const erstes = app.querySelector(".block-item.offen-markiert"); if (erstes) erstes.scrollIntoView({ behavior: "smooth", block: "center" });
           return;
         }
-        hilfeOderWeiter(s.def, s.ab.items.map(it => it.id), weiter);
+        hilfeOderWeiter(s.def, fragen.map(it => it.id), weiter);
       };
     }
   }
@@ -663,6 +780,7 @@
       if (s.typ === "item" && typOf(s.item) === "skala" && antwort(s.def, s.item.id) === undefined) offen.push(i);
       if (s.typ === "item" && typOf(s.item) !== "skala" && s.item.pflicht && leer(zusatz(s.def, s.item.id))) offen.push(i);
       if (s.typ === "block" && s.ab.items.some(it => itemAktiv(s.def, it) && antwort(s.def, it.id) === undefined)) offen.push(i);
+      if (s.typ === "seite" && (skalenItems(s).some(it => itemAktiv(s.def, it) && antwort(s.def, it.id) === undefined) || s.elemente.some(e => feldOffen(s.def, e)))) offen.push(i);
       if (s.typ === "auswahl" && s.feld.pflicht && zusatz(s.def, s.feld.id) === undefined) offen.push(i);
       if (s.typ === "gruppe" && sichtbar(s) && gruppeFehler(s).length) offen.push(i);
     });
@@ -673,7 +791,7 @@
     const offen = offeneSchritte();
     if (offen.length) {
       zeige(`<div class="karte"><h1>Fast geschafft</h1>
-        <p>${offen.length === 1 ? "Eine Frage ist noch offen." : offen.length + " Fragen sind noch offen."} Bitte beantworten Sie sie noch, damit Ihre Angaben vollständig ausgewertet werden können.</p>
+        <p>${offen.some(k => SCHRITTE[k].typ === "seite") ? "Einige Fragen sind noch offen." : offen.length === 1 ? "Eine Frage ist noch offen." : offen.length + " Fragen sind noch offen."} Bitte beantworten Sie sie noch, damit Ihre Angaben vollständig ausgewertet werden können.</p>
         <button class="primaer" id="hin">Zur ersten offenen Frage</button></div>`);
       document.getElementById("hin").onclick = () => { ZEIGE_OFFEN = true; schritt(offen[0]); };
       return;
@@ -826,7 +944,7 @@
       ${r.excel ? `<p class="leise">Eine Probe-Excel im Format der Patientenordner wurde erstellt: ${esc(r.excel)}</p>` : ""}
       <button class="primaer" id="nochmal">Vorschau neu starten</button></div>`);
     app.querySelectorAll("[data-stil]").forEach(e => { e.style.cssText = e.dataset.stil; });     // Sicherheitsregel der Seite erlaubt keine style-Angaben im HTML
-    document.getElementById("nochmal").onclick = () => { ZUSTAND = { b: lokalISO(new Date()), pos: 0, a: {}, x: {} }; sichern(); schritt(0); };
+    document.getElementById("nochmal").onclick = () => { ZUSTAND = { b: lokalISO(new Date()), pos: 0, n: SCHRITTE.length, a: {}, x: {} }; sichern(); schritt(0); };
   }
 
   // ---------- Rückgabe-Karte ----------
