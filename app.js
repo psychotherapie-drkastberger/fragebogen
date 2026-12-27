@@ -644,6 +644,7 @@
     return sum % 11 === Number(z[3]);
   }
   function feldFehler(def, f) {
+    if (f.typ === "unterschrift" && mitIDA(def)) return "";
     const v = zusatz(def, f.id), leer_ = v === undefined || v === null || v === "" || v === false;
     if (leer_) return f.pflicht ? (f.typ === "zustimmung" ? "Bitte bestätigen." : f.typ === "unterschrift" ? "Bitte unterschreiben." : "Bitte ausfüllen.") : "";
     if (f.format === "svnr" && !svnrOk(v)) return "Bitte die 10-stellige Sozialversicherungsnummer prüfen.";
@@ -664,7 +665,8 @@
         h += `<label for="${id}">${esc(f.frage)}${stern}</label>${f.hinweis ? `<div class="leise">${esc(f.hinweis)}</div>` : ""}`;
         if (f.typ === "text") h += `<textarea id="${id}" rows="3" maxlength="4000">${esc(v || "")}</textarea>`;
         else if (f.typ === "auswahl") h += `<div class="optionen-reihe">${f.optionen.map((o, k) => `<label class="radio"><input type="radio" name="${id}" value="${k}" ${v === k ? "checked" : ""}> ${esc(o)}</label>`).join("")}</div>`;
-        else if (f.typ === "unterschrift") h += `<div class="unterschrift"><canvas id="${id}" width="900" height="300" aria-label="Unterschriftsfeld"></canvas>
+        else if (f.typ === "unterschrift" && mitIDA(def)) h += `${f.id === "unt_patient" ? idaWahlHTML(def) : ""}<div class="hinweis">Sie unterschreiben am Ende mit ID Austria. Der Weg dorthin wird Schritt für Schritt gezeigt.</div>`;
+        else if (f.typ === "unterschrift") h += `${f.id === "unt_patient" ? idaWahlHTML(def) : ""}<div class="unterschrift"><canvas id="${id}" width="900" height="300" aria-label="Unterschriftsfeld"></canvas>
             <button type="button" class="klein" data-loeschen="${esc(f.id)}">Unterschrift löschen</button><span class="leise"> Mit Finger oder Maus unterschreiben</span></div>`;
         else {
           const typ = f.format === "datum" ? "date" : f.format === "email" ? "email" : f.format === "telefon" ? "tel" : "text";
@@ -695,8 +697,14 @@
       if (vorgabe(def, f) !== undefined && zusatz(def, f.id) === undefined && f.typ !== "unterschrift") setzeZusatz(def, f.id, vorgabe(def, f));
       if (f.typ === "zustimmung") el.onchange = () => setzeZusatz(def, f.id, el.checked);
       else if (f.typ === "auswahl") document.querySelectorAll(`input[name="f_${f.id}"]`).forEach(r => r.onchange = () => setzeZusatz(def, f.id, Number(r.value)));
+      else if (f.typ === "unterschrift" && mitIDA(def)) { /* folgt am Ende */ }
       else if (f.typ === "unterschrift") { const loesche = unterschriftFeld(el, def, f); app.querySelector(`[data-loeschen="${f.id}"]`).onclick = loesche; }
       else el.oninput = () => setzeZusatz(def, f.id, f.gross ? el.value.toUpperCase() : el.value);
+    });
+    document.querySelectorAll('input[name="ida"]').forEach(r => r.onchange = () => {
+      const an = r.value === "1"; setzeZusatz(def, "_ida", an || undefined);
+      if (an) alleFelder(def).filter(f => f.typ === "unterschrift").forEach(f => setzeZusatz(def, f.id, undefined));
+      const y = window.scrollY; schritt(ZUSTAND.pos); window.scrollTo(0, y);
     });
     document.getElementById("w").onclick = () => {
       let erstes = null;
@@ -707,6 +715,61 @@
       if (erstes) return erstes.scrollIntoView({ behavior: "smooth", block: "center" });
       weiter();
     };
+  }
+
+  // ---------- Unterschrift mit ID Austria (qualifizierte elektronische Signatur, 27.12.2026) ----------
+  let SIGNIERT = null;                                            // {name, bytes} – nur im Arbeitsspeicher
+  const mitIDA = def => zusatz(def, "_ida") === true;
+  const idaVertrag = () => TESTS.find(d => d.art === "vertrag" && mitIDA(d));
+  function idaWahlHTML(def) {
+    const an = mitIDA(def);
+    return `<fieldset class="ida-wahl"><legend>Wie möchten Sie unterschreiben?</legend>
+      <label class="radio"><input type="radio" name="ida" value="0" ${an ? "" : "checked"}> Mit Finger oder Maus</label>
+      <label class="radio"><input type="radio" name="ida" value="1" ${an ? "checked" : ""}> Mit ID Austria</label></fieldset>`;
+  }
+  function idaSeite() {
+    const def = idaVertrag(), x = Object.assign({}, ZUSTAND.x[def._key] || {}), zwei = [x.unt_bp1, x.bp1_name, x.bp2_name].some(Boolean);
+    zeige(`<div class="karte"><h1>Mit ID Austria unterschreiben</h1>
+      <p>In drei Schritten. Ihre Eingaben bleiben auf diesem Gerät gespeichert, auch wenn Sie zwischendurch die App ID Austria öffnen.</p>
+      <ol class="ida">
+        <li><b>Vertrag speichern</b><p>Speichern Sie den ausgefüllten Vertrag als PDF.</p><button class="primaer" id="idaPdf">Vertrag als PDF speichern</button></li>
+        <li><b>Unterschreiben</b><p>Laden Sie das PDF beim Signaturdienst hoch, wählen Sie „ID Austria“, bestätigen Sie in der App ID Austria und speichern Sie das unterschriebene PDF.${zwei ? " Unterschreiben mehrere Personen, lädt die nächste Person das bereits unterschriebene PDF noch einmal hoch und unterschreibt ebenfalls." : ""}</p>
+          <a class="knopf primaer" href="${esc(CFG.idAustria)}" target="_blank" rel="noopener noreferrer">Signaturdienst öffnen</a>
+          <p class="leise">Kostenloser Dienst von EGIZ (E-Government-Innovationszentrum). Weitere amtlich genannte Dienste finden Sie auf <a href="${esc(CFG.idAustriaInfo)}" target="_blank" rel="noopener noreferrer">oesterreich.gv.at</a>.</p></li>
+        <li><b>Unterschriebenes PDF auswählen</b><p>Es wird auf Ihrem Gerät verschlüsselt und nur an ${esc(CFG.praxisName)} geschickt.</p>
+          <input type="file" id="idaDatei" accept="application/pdf,.pdf"><div class="fehler" id="idaFehler"></div><div id="idaOk" class="gut-text"></div></li>
+      </ol>
+      <button class="primaer" id="idaLos" disabled>Unterschriebenen Vertrag absenden</button>
+      <button class="leise-knopf" id="idaDoch">Doch mit Finger oder Maus unterschreiben</button></div>`);
+    const $i = id => document.getElementById(id);
+    $i("idaPdf").onclick = async () => {
+      const k = $i("idaPdf"); k.disabled = true; k.textContent = "PDF wird erstellt …";
+      try { herunterladen(await vertragPDF(def, x), `${def.kurztitel.replace(/\s+/g, "_")}.pdf`); k.textContent = "Vertrag noch einmal speichern"; } catch (e) { k.textContent = "Das hat nicht geklappt. Bitte noch einmal tippen."; }
+      k.disabled = false;
+    };
+    $i("idaDatei").onchange = async () => {
+      const d = $i("idaDatei").files[0]; SIGNIERT = null; $i("idaLos").disabled = true; $i("idaFehler").textContent = ""; $i("idaOk").textContent = ""; if (!d) return;
+      if (d.size > 8e6) { $i("idaFehler").textContent = "Diese Datei ist zu groß (höchstens 8 MB)."; return; }
+      const b = new Uint8Array(await d.arrayBuffer()), t = new TextDecoder("latin1").decode(b);
+      if (!t.startsWith("%PDF")) { $i("idaFehler").textContent = "Das ist keine PDF-Datei."; return; }
+      if (!/\/ByteRange\s*\[/.test(t)) { $i("idaFehler").textContent = "In diesem PDF ist noch keine elektronische Unterschrift. Bitte wählen Sie die Datei, die Sie nach dem Unterschreiben gespeichert haben."; return; }
+      SIGNIERT = { name: d.name, bytes: b }; $i("idaOk").textContent = "✓ Elektronisch unterschriebenes PDF erkannt."; $i("idaLos").disabled = false;
+    };
+    $i("idaLos").onclick = () => fertigstellen();
+    $i("idaDoch").onclick = () => { setzeZusatz(def, "_ida", undefined); SIGNIERT = null; schritt(Math.max(0, SCHRITTE.findIndex(s => s.def === def && s.ab && (s.ab.zusatz || []).some(f => f.typ === "unterschrift")))); };
+  }
+  function herunterladen(blob, name) {
+    const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  }
+  // Das signierte PDF ist für einen Umschlag zu groß: verschlüsselt in mehreren Umschlägen schicken
+  async function anhangSenden(ende) {
+    const b = SIGNIERT.bytes, G = 150000, n = Math.ceil(b.length / G), sha = [...await sha256(b)].map(z => z.toString(16).padStart(2, "0")).join("");
+    for (let i = 0; i < n; i++) {
+      let s = ""; b.subarray(i * G, (i + 1) * G).forEach(z => s += String.fromCharCode(z));
+      const u = await verschluesseln(L.pub, await komprimieren(te.encode(JSON.stringify({ v: 1, l: L.linkIdText, b: ZUSTAND.b, e: lokalISO(ende), anh: { sha, i, n, d: btoa(s) } }))));
+      if (!await absenden(b64u.enc(u))) return null;
+    }
+    return { sha, n };
   }
 
   // ---------- Unterschriebenen Vertrag als PDF erzeugen (im Browser, mit pdf-lib) ----------
@@ -742,8 +805,10 @@
     try { form.flatten(); } catch (e) { }
     return new Blob([await pdf.save()], { type: "application/pdf" });
   }
+  const alleFelder = def => def.abschnitte.flatMap(ab => ab.zusatz || []);
   function vertragKnopf(def, x) {
     const k = document.getElementById("vertragPdf"); if (!k) return;
+    if (SIGNIERT) { const s = SIGNIERT; k.onclick = () => herunterladen(new Blob([s.bytes], { type: "application/pdf" }), `${def.kurztitel.replace(/\s+/g, "_")}_ID_Austria.pdf`); return; }
     k.onclick = async () => {
       k.disabled = true; k.textContent = "PDF wird erstellt …";
       try {
@@ -835,6 +900,7 @@
   }
 
   async function fertigstellen() {
+    if (!VORSCHAU && idaVertrag() && !SIGNIERT) return idaSeite();
     zeige(`<div class="karte"><p class="leise">Ihre Antworten werden verschlüsselt …</p></div>`);
     const ende = new Date();
     const t = {}; let fragen = 0, beantwortet = 0;
@@ -850,6 +916,12 @@
     VERTRAG = TESTS.filter(d => d.art === "vertrag").map(d => ({ def: d, x: Object.assign({}, ZUSTAND.x[d._key] || {}) }));
     const nutzdaten = { v: 1, l: L.linkIdText, b: ZUSTAND.b, e: lokalISO(ende), t };
     if (L.probe) nutzdaten.p = 1;
+    if (SIGNIERT && idaVertrag()) {
+      zeige(`<div class="karte"><p class="leise">Ihr unterschriebener Vertrag wird verschlüsselt gesendet …</p></div>`);
+      nutzdaten.ida = await anhangSenden(ende);
+      if (!nutzdaten.ida) { const s = SIGNIERT; idaSeite(); SIGNIERT = s; document.getElementById("idaLos").disabled = false;
+        document.getElementById("idaFehler").textContent = "Das Senden hat gerade nicht geklappt. Bitte prüfen Sie die Internetverbindung und tippen Sie noch einmal auf „Absenden“."; return; }
+    }
     const umschlag = await verschluesseln(L.pub, await komprimieren(te.encode(JSON.stringify(nutzdaten))));
     const text = b64u.enc(umschlag);
     const nr = rueckgabeNr(await sha256(umschlag));
