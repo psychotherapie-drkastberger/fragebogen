@@ -139,3 +139,10 @@ p.frage.offen-markiert { background: #fdecea; border-left: 4px solid #c0392b; pa
 .sendewege { margin: 18px 0 6px; padding: 14px; border: 1px solid var(--linie); border-radius: 12px; }
 .sendewege h2 { font-size: 1rem; margin: 0 0 4px; }
 .sendewege button { margin-top: 8px; }
+
+/* Unterschrift mit ID Austria */
+.ida-wahl { border:1px solid var(--linie); border-radius:12px; padding:8px 14px 10px; margin:0 0 12px; }
+.ida-wahl legend { font-weight:600; padding:0 6px; }
+.ida { padding-left:1.3em; } .ida li { margin:0 0 20px; } .ida p { margin:4px 0 8px; }
+a.knopf.primaer { display:inline-block; text-decoration:none; background:var(--akzent); color:#fff; border-radius:12px; padding:12px 20px; font-weight:600; }
+.gut-text { color:#2f6b2f; font-weight:600; margin-top:6px; }
