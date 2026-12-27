@@ -35,7 +35,7 @@ button + button, .knopf + button, button + .knopf { margin-top: 9px; }
 .balken { height: 5px; background: var(--grund); border-radius: 3px; margin: 0 0 18px; overflow: hidden; }
 .balken > div { height: 5px; background: var(--akzent); width: 0; transition: width .2s; }
 .anweisung { color: var(--leise); font-size: 0.92rem; margin: 0 0 6px; }
-.frage { font-size: 1.15rem; font-weight: 600; line-height: 1.45; margin: 0 0 18px; }
+.frage { font-size: 1.15rem; font-weight: 600; line-height: 1.45; white-space: pre-line; margin: 0 0 18px; }
 textarea { width: 100%; min-height: 140px; font: inherit; padding: 12px; border-radius: 12px; border: 1px solid var(--linie); resize: vertical; margin: 0 0 6px; }
 .zaehler { text-align: right; font-size: 0.8rem; color: var(--leise); margin: 0 0 12px; }
 .block-item { border-top: 1px solid var(--linie); padding: 14px 0 6px; }
