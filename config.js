@@ -1,6 +1,8 @@
 // Öffentliche Einstellungen des Fragebogenformulars. Enthält keine Patientendaten.
 window.FB_CONFIG = {
   praxisMail: "praxis@psychotherapie-drkastberger.at",
+  praxisName: "Birgit Kastberger",
+  praxisWhatsApp: "4368181671141",
   // Ab dieser Länge (Zeichen des verschlüsselten Textes) wird auf mehrere QR-Codes aufgeteilt
   qrTeilLaenge: 1000,
   // Mehr Teile als hier passen nicht gut auf eine Karte: dann zusätzlich Briefdatei
