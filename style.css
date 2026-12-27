@@ -122,3 +122,17 @@ p.frage.offen-markiert { background: #fdecea; border-left: 4px solid #c0392b; pa
 .erg-spur > u { position: absolute; inset: 0; background-image: linear-gradient(to left, #fff 1px, transparent 1px); }
 .erg-zonen { display: flex; height: 12px; margin-top: 2px; } .erg-zonen i { border-right: 1px solid #fff; box-sizing: border-box; }
 .erg-legende { font-size: .82rem; margin-top: 6px; } .erg-legende span { display: block; } .erg-legende .an { font-weight: 700; } .erg-legende i { display: inline-block; width: 12px; height: 12px; margin-right: 7px; vertical-align: -1px; }
+
+/* Mehrere Bögen: ein Bogen je Seite (27.12.2026) */
+.teil + .teil { margin-top: 26px; padding-top: 14px; border-top: 2px solid var(--linie); }
+.teil-text p:first-child { margin-top: 4px; }
+.zusatzfeld textarea { min-height: 64px; margin: 0 0 4px; }
+.zahlen-tabelle .skala-reihe.saetze { display: grid; }
+@media (max-width: 760px) {      /* Skalen mit 8 und mehr Stufen: über die ganze Breite statt über den Rand hinaus */
+  .viele .zk-leer { display: none; }
+  .viele .zk-spalten, .viele.zahlen-tabelle .skala-reihe { grid-auto-columns: minmax(0, 1fr); gap: 3px; width: 100%; }
+  .viele .zk-spalten { flex: 1; }
+  .viele.zahlen-tabelle .block-item { flex-wrap: wrap; }
+  .viele.zahlen-tabelle .block-item .frage { flex: 1 1 100%; }
+}
+.skala-reihe.umbruch { grid-template-columns: repeat(auto-fit, minmax(48px, 1fr)); }
